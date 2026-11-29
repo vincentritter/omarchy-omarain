@@ -1,4 +1,5 @@
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
@@ -28,7 +29,9 @@ Item {
   property string script: "pixels"
   property string resumeMode: "auto"
   property string intensity: "steady"
-  readonly property bool useGlyphs: RainModel.usesGlyphs(look, script)
+  property string precip: "rain"
+  readonly property string activePrecip: RainModel.activePrecip(mode, resumeMode, weatherCode, precip)
+  readonly property bool useGlyphs: RainModel.usesGlyphs(look, script, activePrecip)
   property var weatherCode: null
   property var precipitation: null
   property real windX: 0
@@ -43,6 +46,23 @@ Item {
   }
   property int tiltMisses: 0
   property int configTick: 0
+  property int hyprRevision: 0
+
+  function fullscreenOn(screen) {
+    var revision = root.hyprRevision
+    if (!screen || revision < 0) return false
+    var monitor = Hyprland.monitorFor(screen)
+    var workspace = monitor ? monitor.activeWorkspace : null
+    var ipc = monitor ? monitor.lastIpcObject : null
+    var special = ipc ? ipc.specialWorkspace : null
+    return !!workspace && !!ipc && RainModel.fullscreenOn(
+      Hyprland.toplevels.values,
+      workspace.id,
+      workspace.hasFullscreen,
+      special ? special.name : null,
+      { x: ipc.x, y: ipc.y, width: screen.width, height: screen.height }
+    )
+  }
 
   function seedFor(screen) {
     var name = String(screen && screen.name ? screen.name : "screen")
@@ -121,18 +141,31 @@ Item {
     var script = RainModel.normalizeScript(merged.script)
     var resume = RainModel.normalizeMode(merged.resumeMode)
     var intensity = RainModel.normalizeIntensity(merged.intensity)
+    var precip = RainModel.normalizePrecip(merged.precip)
     if (resume === "off") resume = "auto"
     if (mode !== "off") resume = mode
     if (RainModel.isManualIntensity(mode)) intensity = mode
-    var dirty = mode !== root.mode || speed !== root.speed || look !== root.look || script !== root.script
+    var dirty = mode !== root.mode || speed !== root.speed || look !== root.look || script !== root.script || precip !== root.precip
     root.mode = mode
     root.speed = speed
     root.look = look
     root.script = script
     root.resumeMode = resume
     root.intensity = intensity
+    root.precip = precip
     if (merged.weatherCode != null) root.weatherCode = merged.weatherCode
     if (dirty) root.bumpConfig()
+    persistMode()
+  }
+
+  function setPrecip(next) {
+    var precip = RainModel.normalizePrecip(next)
+    if (precip === root.precip) {
+      persistMode()
+      return
+    }
+    root.precip = precip
+    root.bumpConfig()
     persistMode()
   }
 
@@ -181,7 +214,7 @@ Item {
 
   function persistMode() {
     if (!root.modeLoaded) return
-    stateWrite.pending = RainModel.stateFileBody(root.mode, root.weatherCode, root.speed, root.look, root.script, root.resumeMode, root.intensity)
+    stateWrite.pending = RainModel.stateFileBody(root.mode, root.weatherCode, root.speed, root.look, root.script, root.resumeMode, root.intensity, root.precip)
     stateWrite.command = root.helperCmd(["write", "omarain.json"])
     stateWrite.running = false
     stateWrite.running = true
@@ -240,6 +273,7 @@ Item {
     root.script = next.script
     root.resumeMode = next.resumeMode
     root.intensity = next.intensity
+    root.precip = next.precip
     root.modeLoaded = true
     root.bumpConfig()
   }
@@ -371,9 +405,40 @@ Item {
     onTriggered: if (!tiltProc.running) tiltProc.running = true
   }
 
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      var name = event ? String(event.name) : ""
+      switch (name) {
+      case "fullscreen": case "openwindow": case "closewindow": case "movewindowv2":
+      case "activewindowv2": case "workspacev2": case "moveworkspacev2":
+      case "focusedmonv2": case "activespecial": case "changefloatingmode":
+        hyprRefresh.restart()
+      }
+    }
+  }
+
+  Timer {
+    id: hyprRefresh
+    interval: 100
+    onTriggered: {
+      Hyprland.refreshToplevels()
+      Hyprland.refreshWorkspaces()
+      Hyprland.refreshMonitors()
+      hyprSettle.restart()
+    }
+  }
+
+  Timer {
+    id: hyprSettle
+    interval: 180
+    onTriggered: root.hyprRevision++
+  }
+
   Component.onCompleted: {
     stateRead.running = true
     weatherRead.running = true
+    hyprRefresh.restart()
   }
 
   Variants {
@@ -387,11 +452,13 @@ Item {
       property var live: []
       property int liveN: 0
       property int frame: 0
+      property real flashAlpha: 0
       property bool draining: false
       readonly property int liveCap: 512
+      readonly property bool underFullscreen: root.fullscreenOn(modelData)
 
       screen: modelData
-      visible: !remapGuard.remapping
+      visible: !remapGuard.remapping && !panel.underFullscreen
       color: "transparent"
       updatesEnabled: true
       anchors { top: true; bottom: true; left: true; right: true }
@@ -407,6 +474,11 @@ Item {
         window: panel
       }
 
+      Connections {
+        target: panel.screen
+        function onGeometryChanged() { hyprRefresh.restart() }
+      }
+
       function applyConfig() {
         if (!sim) return
         RainModel.configure(sim, {
@@ -416,7 +488,8 @@ Item {
           windX: root.windX,
           speed: root.speed,
           look: root.look,
-          script: root.script
+          script: root.script,
+          precip: root.precip
         })
       }
 
@@ -433,7 +506,8 @@ Item {
             windX: root.windX,
             speed: root.speed,
             look: root.look,
-            script: root.script
+            script: root.script,
+            precip: root.precip
           })
           return
         }
@@ -454,10 +528,11 @@ Item {
         function onSpeedChanged() { panel.syncSim() }
         function onLookChanged() { panel.syncSim() }
         function onScriptChanged() { panel.syncSim() }
+        function onPrecipChanged() { panel.syncSim() }
       }
 
       FrameAnimation {
-        running: panel.sim !== null && panel.visible && (root.raining || panel.draining)
+        running: panel.sim !== null && panel.visible && !panel.underFullscreen && (root.raining || panel.draining)
         onTriggered: {
           var dt = frameTime
           if (!(dt > 0) || dt > 0.05) dt = 1 / 60
@@ -465,9 +540,17 @@ Item {
           RainModel.step(panel.sim, dt)
           if (panel.live !== panel.sim.live) panel.live = panel.sim.live
           panel.liveN = panel.sim.live.length
-          panel.draining = panel.liveN > 0
+          panel.flashAlpha = panel.sim.flashAlpha || 0
+          panel.draining = RainModel.hasLive(panel.sim)
           panel.frame++
         }
+      }
+
+      Rectangle {
+        anchors.fill: parent
+        z: -1
+        visible: panel.flashAlpha > 0.005
+        color: root.fillFor("accent", panel.flashAlpha, "", root.look === "candy" ? "theme" : root.look)
       }
 
       Repeater {
@@ -479,7 +562,7 @@ Item {
             panel.frame
             return index < panel.liveN ? panel.live[index] : null
           }
-          readonly property bool glyphDrop: !!(cell && RainModel.usesGlyphs(cell.look, cell.script) && cell.kind === "drop")
+          readonly property bool glyphDrop: !!(cell && RainModel.usesGlyphs(cell.look, cell.script, cell.precip) && cell.kind === "drop")
           readonly property int glyphSize: 11
           readonly property int glyphLen: cell && cell.trailGlyphs ? cell.trailGlyphs.length : (cell && cell.glyph ? 1 : 0)
           visible: panel.frame >= 0 && !!(cell && cell.alive && cell.alpha > 0.02)
