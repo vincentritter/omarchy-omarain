@@ -1,18 +1,18 @@
 # Omarain
 
-Omarain is a blissful rain overlay on the Omarchy wallpaper, for a bit of ambiance. Small squares fall in front of the current background and kick a few specks sideways when they hit the bottom edge. Most drops use the theme foreground at two opacities; a thinner slice uses the accent, the way Omarchy's screensaver throws a few brighter glyphs through the rain.
+Omarain is a blissful rain and snow overlay on the Omarchy wallpaper, for a bit of ambiance. Raindrops fall in front of the current background and kick a few specks sideways when they hit the bottom edge; snowflakes sway down on a gentle breeze and settle into soft pixel drifts before melting away. Most drops use the theme foreground at two opacities; a thinner slice uses the accent, the way Omarchy's screensaver throws a few brighter glyphs through the rain.
 
 ![Omarain over the wallpaper](screenshots/rain.png)
 
-It sits on Hyprland’s bottom layer, so windows and the bar stay above it. The surface does not take clicks. Double-clicking the desktop still opens the wallpaper picker.
+It sits on Hyprland’s bottom layer, so windows and the bar stay above it. The surface does not take clicks, and pauses on any monitor covered by a fullscreen window. Double-clicking the desktop still opens the wallpaper picker.
 
-If the machine exposes an accelerometer (IIO or Apple SMC `position`), tilting the chassis leans the rain.
+If the machine exposes an accelerometer (IIO or Apple SMC `position`), tilting the chassis leans the rain and snow.
 
 ## Use
 
-Left-click the bar icon to open the panel. The switch turns rain off and on, restoring the last mode. Right-click the icon to do the same without opening the panel.
+Left-click the bar icon to open the panel. The switch turns the overlay off and on, restoring the last mode. Right-click the icon to do the same without opening the panel.
 
-Follow weather rains at the weather widget's location while it is raining outside. Open-Meteo supplies the current snapshot, and this hour if that snapshot is already dry. If the location is missing, Omarain asks geojs for an IP location, then Open-Meteo. The panel also sets intensity, speed, and look. Candy is mixed neon; Matrix can fall as glyphs.
+Follow weather matches rain or snow at the weather widget's location while precipitation is falling outside. Open-Meteo supplies the current snapshot, and this hour if that snapshot is already dry. If the location is missing, Omarain asks geojs for an IP location, then Open-Meteo. Turning Follow weather off reveals manual Rain/Snow and intensity controls; Torrential rain and live thunderstorms add occasional subtle lightning flashes behind the drops. The panel also sets speed and look. Candy is mixed neon, Frost is icy glacier tones, and Matrix can fall as glyphs in rain mode.
 
 ![Omarain panel](preview.png)
 
@@ -36,7 +36,7 @@ omarchy plugin update vincentritter.omarain --yes
 omarchy plugin remove vincentritter.omarain --yes
 ```
 
-Disable without removing with `omarchy plugin disable vincentritter.omarain`. `~/.local/state/omarchy/omarain.json` is left in place so a later install can restore intensity, look, and speed.
+Disable without removing with `omarchy plugin disable vincentritter.omarain`. `~/.local/state/omarchy/omarain.json` is left in place so a later install can restore precipitation type, intensity, look, and speed.
 
 ## Tests
 
