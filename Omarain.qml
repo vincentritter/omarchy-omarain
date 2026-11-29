@@ -121,6 +121,7 @@ Panel {
     else {
       stateWrite.pending = RainModel.stateFileBody(merged.mode, merged.weatherCode, merged.speed, merged.look, merged.script, merged.resumeMode, merged.intensity, merged.precip)
       stateWrite.running = false
+      stateWrite.stdinEnabled = true
       stateWrite.running = true
     }
   }
