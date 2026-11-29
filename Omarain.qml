@@ -31,7 +31,7 @@ Panel {
     : RainModel.normalizePrecip(precip)
   readonly property string activePrecip: RainModel.activePrecip(mode, resumeMode, weatherCode, displayedPrecip)
   readonly property bool activeSnow: activePrecip === "snow"
-  readonly property var sections: RainModel.panelSections(look, followWeather, activePrecip)
+  readonly property var sections: RainModel.panelSections(displayedLook, followWeather, activePrecip)
   readonly property bool headerHasCursor: cursorActive && focusSection === "power"
   readonly property string toggleHint: mode === "off"
     ? ("Turn " + activePrecip + " on")
@@ -111,7 +111,7 @@ Panel {
     root.weatherCode = merged.weatherCode
     precipIndex = RainModel.precipChipIndex(merged.precip)
     speedIndex = RainModel.speedChipIndex(merged.speed)
-    lookIndex = selectedLookIndex()
+    lookIndex = RainModel.lookChipIndex(merged.look)
     if ((!RainModel.usesGlyphs(root.look, "glyphs", RainModel.activePrecip(merged.mode, merged.resumeMode, merged.weatherCode, merged.precip))) && root.focusSection === "glyphs")
       root.focusSection = "look"
     if (RainModel.followWeatherActive(merged.mode, merged.resumeMode) && (root.focusSection === "intensity" || root.focusSection === "precip"))
@@ -134,10 +134,7 @@ Panel {
   }
 
   function selectedLookIndex() {
-    for (var i = 0; i < looks.length; i++) {
-      if (looks[i].value === displayedLook) return i
-    }
-    return 0
+    return RainModel.lookChipIndex(displayedLook)
   }
 
   function currentStateText() {
@@ -356,7 +353,7 @@ Panel {
     if (!(root.cursorActive && root.focusSection === "speed"))
       root.speedIndex = RainModel.speedChipIndex(next.speed)
     if (!(root.cursorActive && root.focusSection === "look"))
-      root.lookIndex = root.selectedLookIndex()
+      root.lookIndex = RainModel.lookChipIndex(next.look)
   }
 
   function applyServiceState() {
@@ -900,15 +897,15 @@ Panel {
           }
 
           Toggle {
-            visible: root.look === "matrix" && !root.activeSnow
+            visible: root.displayedLook === "matrix" && !root.activeSnow
             width: parent.width
             label: "Glyphs"
             description: "Fall as Matrix characters instead of pixels."
-            checked: RainModel.usesGlyphs(root.look, root.script, root.activePrecip)
+            checked: RainModel.usesGlyphs(root.displayedLook, root.script, root.activePrecip)
             hasCursor: root.cursorActive && root.focusSection === "glyphs"
             foreground: root.foreground
             fontFamily: root.fontFamily
-            onClicked: root.setGlyphs(!RainModel.usesGlyphs(root.look, root.script, root.activePrecip))
+            onClicked: root.setGlyphs(!RainModel.usesGlyphs(root.displayedLook, root.script, root.activePrecip))
             onHovered: function(h) {
               if (h) {
                 root.cursorActive = true

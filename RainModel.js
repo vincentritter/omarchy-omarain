@@ -164,6 +164,10 @@ function lookOptions() {
   ]
 }
 
+function lookChipIndex(look) {
+  return chipIndex(lookOptions(), normalizeLook(look))
+}
+
 function normalizeScript(value) {
   var script = String(value || "").replace(/^\s+|\s+$/g, "").toLowerCase()
   if (script === "glyphs" || script === "glyph" || script === "text" || script === "matrix")
@@ -1562,6 +1566,7 @@ if (typeof module !== "undefined") {
     normalizeLook: normalizeLook,
     lookLabel: lookLabel,
     lookOptions: lookOptions,
+    lookChipIndex: lookChipIndex,
     lookSwatch: lookSwatch,
     lookSwatches: lookSwatches,
     lookPreviewColors: lookPreviewColors,
