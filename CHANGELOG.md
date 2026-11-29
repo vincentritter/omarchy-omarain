@@ -1,0 +1,37 @@
+# Changelog
+
+## 1.2.0 — 2026-11-29
+
+### Added
+
+- Snowfall simulation with square pixel flakes across three depth layers, gentler fall speeds, per-flake sideways sway, a slow wandering ambient breeze when wind is calm, and coalescing bottom-edge snowdrifts that slowly melt instead of splashing.
+- Automatic rain-to-snow switching in Follow weather for WMO snow codes (`71–77`, `85–86`), plus a manual Rain / Snow selector in the panel when Follow weather is off.
+- `Frost` look with an icy glacier palette alongside `Theme`, `Candy`, `Matrix`, and `Amber`.
+- Restrained ambient lightning flashes behind the drops during `Torrential` rain and live thunderstorms (`WMO >= 95`), never during snow.
+- Per-monitor Hyprland fullscreen detection that hides the overlay and pauses rendering while a real fullscreen window covers the screen.
+- Snow-aware hover previews in `LookRain`, a pixel-flurry bar and hero icon in `OmarainIcon` when snow is active, and snow/rain-aware hero status labels.
+
+### Changed
+
+- Replaced the reactive QML `Repeater` in `Service.qml` with a free-list imperative item pool, lazy Matrix glyph delegates, opaque base colors with quantized opacity, and ~30 FPS timer pacing — cutting worst-case CPU usage by more than 5×.
+- Added exact-match fast paths to string normalizers and hoisted ambient breeze calculation out of the per-cell loop in `RainModel.js`.
+- Paused accelerometer tilt polling while precipitation is inactive.
+- Hid Matrix `Glyphs` while snow is active.
+
+### Fixed
+
+- Dropped the removed `ScreenMoveRemap` component from `Service.qml` for current Omarchy shell compatibility.
+- Qualified `Commons.Color` across QML files to avoid bare `Color` shadowing.
+- Re-enabled `stdinEnabled` on `stateWrite` processes so consecutive state writes persist reliably.
+- Kept keyboard focus on the selected chip when changing looks in the panel.
+- Prevented small far-layer snowflakes from shrinking established snowdrifts.
+
+## 1.1.0 — 2026-09-21
+
+- Added the bar widget and Omarchy-styled keyboard panel with Follow weather, manual intensity slider (`Light`, `Steady`, `Heavy`, `Torrential`), speed presets (`Calm`, `Natural`, `Hyper`), looks (`Theme`, `Candy`, `Matrix` with optional glyphs, `Amber`), chip hover previews, and an about view.
+- Added Open-Meteo current and this-hour precipitation lookup with geojs IP location fallback, wind lean, and IIO / Apple SMC accelerometer tilt.
+- Hardened file I/O, HTTPS fetching, and IPC through `state-io.py` with `O_NOFOLLOW` and a 64 KiB cap.
+
+## 1.0.0 — 2026-09-17
+
+- Initial release: sparse pixel rain overlay on Hyprland's bottom layer using the active Omarchy theme palette.
