@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "RainModel.js" as RainModel
 
@@ -19,14 +20,22 @@ Panel {
   function helperCmd(args) {
     return ["/usr/bin/python3", "-I", "-S", root.helper].concat(args)
   }
+  readonly property var precips: RainModel.precipOptions()
   readonly property var speeds: RainModel.speedOptions()
   readonly property var looks: RainModel.lookOptions()
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
+  readonly property color foreground: bar && bar.foreground !== undefined ? bar.foreground : Commons.Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property bool followWeather: RainModel.followWeatherActive(mode, resumeMode)
-  readonly property var sections: RainModel.panelSections(look, followWeather)
+  readonly property string displayedPrecip: sharedService
+    ? RainModel.normalizePrecip(sharedService.precip)
+    : RainModel.normalizePrecip(precip)
+  readonly property string activePrecip: RainModel.activePrecip(mode, resumeMode, weatherCode, displayedPrecip)
+  readonly property bool activeSnow: activePrecip === "snow"
+  readonly property var sections: RainModel.panelSections(look, followWeather, activePrecip)
   readonly property bool headerHasCursor: cursorActive && focusSection === "power"
-  readonly property string toggleHint: mode === "off" ? "Turn rain on" : "Turn rain off"
+  readonly property string toggleHint: mode === "off"
+    ? ("Turn " + activePrecip + " on")
+    : ("Turn " + activePrecip + " off")
   readonly property color dim: Qt.darker(foreground, 1.4)
   readonly property string repoUrl: "https://github.com/vincentritter/omarchy-omarain"
   readonly property string siteUrl: "https://vincentritter.com?ts=omarain"
@@ -38,7 +47,9 @@ Panel {
   property string script: "pixels"
   property string resumeMode: "auto"
   property string intensity: "steady"
+  property string precip: "rain"
   property var weatherCode: null
+  property int precipIndex: 0
   property int speedIndex: 0
   property int lookIndex: 0
   property string focusSection: "power"
@@ -55,11 +66,7 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  readonly property string heroStatusText: {
-    if (mode === "auto") return RainModel.weatherHint(weatherCode)
-    if (mode === "off") return "Paused"
-    return RainModel.modeLabel(mode) + " rain"
-  }
+  readonly property string heroStatusText: RainModel.heroStatus(mode, weatherCode, displayedPrecip)
 
   function showHelp(open) {
     var next = open === true
@@ -77,7 +84,8 @@ Panel {
         look: RainModel.normalizeLook(sharedService.look),
         script: RainModel.normalizeScript(sharedService.script),
         resumeMode: RainModel.normalizeMode(sharedService.resumeMode),
-        intensity: RainModel.normalizeIntensity(sharedService.intensity)
+        intensity: RainModel.normalizeIntensity(sharedService.intensity),
+        precip: RainModel.normalizePrecip(sharedService.precip)
       }
     }
     return {
@@ -87,7 +95,8 @@ Panel {
       look: root.look,
       script: root.script,
       resumeMode: root.resumeMode,
-      intensity: root.intensity
+      intensity: root.intensity,
+      precip: root.precip
     }
   }
 
@@ -98,20 +107,26 @@ Panel {
     root.script = merged.script
     root.resumeMode = merged.resumeMode
     root.intensity = merged.intensity
+    root.precip = merged.precip
     root.weatherCode = merged.weatherCode
+    precipIndex = RainModel.precipChipIndex(merged.precip)
     speedIndex = RainModel.speedChipIndex(merged.speed)
     lookIndex = selectedLookIndex()
-    if (root.look !== "matrix" && root.focusSection === "glyphs")
+    if ((!RainModel.usesGlyphs(root.look, "glyphs", RainModel.activePrecip(merged.mode, merged.resumeMode, merged.weatherCode, merged.precip))) && root.focusSection === "glyphs")
       root.focusSection = "look"
-    if (RainModel.followWeatherActive(merged.mode, merged.resumeMode) && root.focusSection === "intensity")
+    if (RainModel.followWeatherActive(merged.mode, merged.resumeMode) && (root.focusSection === "intensity" || root.focusSection === "precip"))
       root.focusSection = "weather"
     if (sharedService && typeof sharedService.syncFromPanel === "function")
       sharedService.syncFromPanel(merged)
     else {
-      stateWrite.pending = RainModel.stateFileBody(merged.mode, merged.weatherCode, merged.speed, merged.look, merged.script, merged.resumeMode, merged.intensity)
+      stateWrite.pending = RainModel.stateFileBody(merged.mode, merged.weatherCode, merged.speed, merged.look, merged.script, merged.resumeMode, merged.intensity, merged.precip)
       stateWrite.running = false
       stateWrite.running = true
     }
+  }
+
+  function selectedPrecipIndex() {
+    return RainModel.precipChipIndex(displayedPrecip)
   }
 
   function selectedSpeedIndex() {
@@ -120,19 +135,19 @@ Panel {
 
   function selectedLookIndex() {
     for (var i = 0; i < looks.length; i++) {
-      if (looks[i].value === look) return i
+      if (looks[i].value === displayedLook) return i
     }
     return 0
   }
 
   function currentStateText() {
     var s = liveSnapshot()
-    return RainModel.stateFileBody(s.mode, s.weatherCode, s.speed, s.look, s.script, s.resumeMode, s.intensity)
+    return RainModel.stateFileBody(s.mode, s.weatherCode, s.speed, s.look, s.script, s.resumeMode, s.intensity, s.precip)
   }
 
   function setMode(next) {
     var s = liveSnapshot()
-    var merged = RainModel.mergeState(currentStateText(), next, s.weatherCode, s.speed, s.look, s.script, s.resumeMode, s.intensity)
+    var merged = RainModel.mergeState(currentStateText(), next, s.weatherCode, s.speed, s.look, s.script, s.resumeMode, s.intensity, s.precip)
     persistMerged(merged)
   }
 
@@ -143,7 +158,7 @@ Panel {
       intensity: s.intensity,
       resumeMode: s.resumeMode
     }, follow)
-    var merged = RainModel.mergeState(currentStateText(), applied.mode, s.weatherCode, s.speed, s.look, s.script, applied.resumeMode, applied.intensity)
+    var merged = RainModel.mergeState(currentStateText(), applied.mode, s.weatherCode, s.speed, s.look, s.script, applied.resumeMode, applied.intensity, s.precip)
     persistMerged(merged)
   }
 
@@ -154,13 +169,19 @@ Panel {
       intensity: s.intensity,
       resumeMode: s.resumeMode
     }, next)
-    var merged = RainModel.mergeState(currentStateText(), applied.mode, s.weatherCode, s.speed, s.look, s.script, applied.resumeMode, applied.intensity)
+    var merged = RainModel.mergeState(currentStateText(), applied.mode, s.weatherCode, s.speed, s.look, s.script, applied.resumeMode, applied.intensity, s.precip)
+    persistMerged(merged)
+  }
+
+  function setPrecip(next) {
+    var s = liveSnapshot()
+    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, s.speed, s.look, s.script, s.resumeMode, s.intensity, next)
     persistMerged(merged)
   }
 
   function setSpeed(next) {
     var s = liveSnapshot()
-    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, next, s.look, s.script, s.resumeMode, s.intensity)
+    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, next, s.look, s.script, s.resumeMode, s.intensity, s.precip)
     persistMerged(merged)
   }
 
@@ -169,14 +190,14 @@ Panel {
     var look = RainModel.normalizeLook(next)
     var script = s.script
     if (look === "matrix" && s.look !== "matrix") script = "glyphs"
-    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, s.speed, look, script, s.resumeMode, s.intensity)
+    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, s.speed, look, script, s.resumeMode, s.intensity, s.precip)
     persistMerged(merged)
   }
 
   function setGlyphs(on) {
     var s = liveSnapshot()
     if (s.look !== "matrix") return
-    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, s.speed, "matrix", on ? "glyphs" : "pixels", s.resumeMode, s.intensity)
+    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, s.speed, "matrix", on ? "glyphs" : "pixels", s.resumeMode, s.intensity, s.precip)
     persistMerged(merged)
   }
 
@@ -187,13 +208,13 @@ Panel {
   function toggleRain() {
     var s = liveSnapshot()
     var next = RainModel.toggleOnOff(s.mode, s.resumeMode)
-    var merged = RainModel.mergeState(currentStateText(), next.mode, s.weatherCode, s.speed, s.look, s.script, next.resumeMode, s.intensity)
+    var merged = RainModel.mergeState(currentStateText(), next.mode, s.weatherCode, s.speed, s.look, s.script, next.resumeMode, s.intensity, s.precip)
     persistMerged(merged)
   }
 
   function clampSection() {
     if (sections.indexOf(focusSection) >= 0) return
-    if (focusSection === "intensity") {
+    if (focusSection === "precip" || focusSection === "intensity") {
       focusSection = "speed"
       return
     }
@@ -207,6 +228,7 @@ Panel {
   function moveCursor(dx, dy) {
     if (!cursorActive) {
       cursorActive = true
+      precipIndex = selectedPrecipIndex()
       speedIndex = selectedSpeedIndex()
       lookIndex = selectedLookIndex()
       return
@@ -219,6 +241,13 @@ Panel {
       if (section < 0) section = 0
       if (section > sections.length - 1) section = sections.length - 1
       focusSection = sections[section]
+      return
+    }
+    if (focusSection === "precip") {
+      var p = precipIndex + dx
+      if (p < 0) p = 0
+      if (p > precips.length - 1) p = precips.length - 1
+      precipIndex = p
       return
     }
     if (focusSection === "speed") {
@@ -249,6 +278,11 @@ Panel {
     }
     if (focusSection === "weather") {
       setFollowWeather(!root.followWeather)
+      return
+    }
+    if (focusSection === "precip") {
+      if (precipIndex < 0 || precipIndex >= precips.length) return
+      setPrecip(precips[precipIndex].value)
       return
     }
     if (focusSection === "glyphs") {
@@ -315,7 +349,10 @@ Panel {
     root.script = next.script
     root.resumeMode = next.resumeMode
     root.intensity = next.intensity
+    root.precip = next.precip
     if (next.weatherCode != null) root.weatherCode = next.weatherCode
+    if (!(root.cursorActive && root.focusSection === "precip"))
+      root.precipIndex = RainModel.precipChipIndex(next.precip)
     if (!(root.cursorActive && root.focusSection === "speed"))
       root.speedIndex = RainModel.speedChipIndex(next.speed)
     if (!(root.cursorActive && root.focusSection === "look"))
@@ -331,7 +368,9 @@ Panel {
     root.script = RainModel.normalizeScript(sharedService.script)
     root.resumeMode = RainModel.normalizeMode(sharedService.resumeMode)
     root.intensity = RainModel.normalizeIntensity(sharedService.intensity)
+    root.precip = RainModel.normalizePrecip(sharedService.precip)
     if (!root.opened) {
+      root.precipIndex = root.selectedPrecipIndex()
       root.speedIndex = root.selectedSpeedIndex()
       root.lookIndex = root.selectedLookIndex()
     }
@@ -346,6 +385,7 @@ Panel {
     function onScriptChanged() { root.applyServiceState() }
     function onResumeModeChanged() { root.applyServiceState() }
     function onIntensityChanged() { root.applyServiceState() }
+    function onPrecipChanged() { root.applyServiceState() }
   }
 
   Timer {
@@ -360,6 +400,7 @@ Panel {
       applyServiceState()
       stateRead.running = false
       stateRead.running = true
+      precipIndex = selectedPrecipIndex()
       speedIndex = selectedSpeedIndex()
       lookIndex = selectedLookIndex()
       return
@@ -419,7 +460,8 @@ Panel {
         OmarainIcon {
           anchors.centerIn: parent
           iconSize: Style.bar.iconCanvas
-          color: root.bar.foreground
+          color: root.foreground
+          snow: root.activeSnow
         }
       }
     }
@@ -439,7 +481,7 @@ Panel {
     contentWidth: panel.fittedContentWidth(Style.space(380))
     contentHeight: panel.fittedContentHeight(
       root.helpOpen ? helpPage.implicitHeight : column.implicitHeight,
-      Style.space(560)
+      Style.space(620)
     )
 
     PanelKeyCatcher {
@@ -506,6 +548,7 @@ Panel {
                 OmarainIcon {
                   iconSize: Style.font.display
                   color: root.foreground
+                  snow: root.activeSnow
                 }
               }
               trailingControl: Component {
@@ -550,7 +593,7 @@ Panel {
           Toggle {
             width: parent.width
             label: "Follow weather"
-            description: "Rain at the weather widget's location while it is raining outside."
+            description: "Match rain or snow at the weather widget's location."
             checked: root.followWeather
             hasCursor: root.cursorActive && root.focusSection === "weather"
             foreground: root.foreground
@@ -560,6 +603,71 @@ Panel {
               if (h) {
                 root.cursorActive = true
                 root.focusSection = "weather"
+              }
+            }
+          }
+
+          Column {
+            visible: !root.followWeather
+            width: parent.width
+            spacing: Style.space(10)
+
+            PanelSectionHeader {
+              text: "TYPE"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Row {
+              id: precipRow
+              width: parent.width
+              spacing: Style.space(6)
+
+              readonly property real cellWidth: (width - spacing * (root.precips.length - 1)) / root.precips.length
+
+              Repeater {
+                model: root.precips
+                Item {
+                  required property var modelData
+                  required property int index
+                  width: precipRow.cellWidth
+                  implicitHeight: precipChip.implicitHeight
+                  height: precipChip.implicitHeight
+
+                  Button {
+                    id: precipChip
+                    width: parent.width
+                    text: modelData.label
+                    fontSize: Style.font.bodySmall
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    horizontalPadding: Style.spacing.controlPaddingX
+                    verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
+                    bordered: true
+                    selected: root.displayedPrecip === modelData.value
+                    hasCursor: root.cursorActive && root.focusSection === "precip" && root.precipIndex === index
+                    onClicked: root.setPrecip(modelData.value)
+                    onHovered: function(h) {
+                      if (h) {
+                        root.cursorActive = true
+                        root.focusSection = "precip"
+                        root.precipIndex = index
+                      }
+                    }
+                  }
+
+                  LookRain {
+                    anchors.fill: precipChip
+                    anchors.margins: 2
+                    look: root.displayedLook
+                    speed: root.displayedSpeed
+                    precip: modelData.value
+                    running: precipChip.hasCursor
+                    foreground: root.foreground
+                    accent: Commons.Color.accent
+                    z: 1
+                  }
+                }
               }
             }
           }
@@ -682,11 +790,12 @@ Panel {
                   LookRain {
                     anchors.fill: speedChip
                     anchors.margins: 2
-                    look: root.look
+                    look: root.displayedLook
                     speed: modelData.value
+                    precip: root.activePrecip
                     running: speedChip.hasCursor
                     foreground: root.foreground
-                    accent: Color.accent
+                    accent: Commons.Color.accent
                     z: 1
                   }
                 }
@@ -707,7 +816,7 @@ Panel {
             Row {
               id: lookRow
               width: parent.width
-              spacing: Style.space(6)
+              spacing: Style.space(5)
 
               readonly property real cellWidth: (width - spacing * (root.looks.length - 1)) / root.looks.length
 
@@ -728,7 +837,7 @@ Panel {
                     fontSize: Style.font.caption
                     foreground: root.foreground
                     fontFamily: root.fontFamily
-                    horizontalPadding: Style.space(6)
+                    horizontalPadding: Style.space(4)
                     verticalPadding: Style.spacing.controlPaddingY + Style.space(4)
                     bordered: true
                     selected: root.displayedLook === modelData.value
@@ -748,9 +857,10 @@ Panel {
                     anchors.margins: 2
                     look: modelData.value
                     speed: root.displayedSpeed
+                    precip: root.activePrecip
                     running: lookChip.hasCursor
                     foreground: root.foreground
-                    accent: Color.accent
+                    accent: Commons.Color.accent
                     z: 1
                   }
 
@@ -766,7 +876,7 @@ Panel {
                     enabled: false
                     spacing: 0
                     z: 2
-                    opacity: root.look === modelData.value ? 1 : 0.55
+                    opacity: root.displayedLook === modelData.value ? 1 : 0.55
 
                     readonly property var colors: {
                       var stripe = RainModel.lookSwatches(modelData.value)
@@ -790,15 +900,15 @@ Panel {
           }
 
           Toggle {
-            visible: root.look === "matrix"
+            visible: root.look === "matrix" && !root.activeSnow
             width: parent.width
             label: "Glyphs"
             description: "Fall as Matrix characters instead of pixels."
-            checked: RainModel.usesGlyphs(root.look, root.script)
+            checked: RainModel.usesGlyphs(root.look, root.script, root.activePrecip)
             hasCursor: root.cursorActive && root.focusSection === "glyphs"
             foreground: root.foreground
             fontFamily: root.fontFamily
-            onClicked: root.setGlyphs(!RainModel.usesGlyphs(root.look, root.script))
+            onClicked: root.setGlyphs(!RainModel.usesGlyphs(root.look, root.script, root.activePrecip))
             onHovered: function(h) {
               if (h) {
                 root.cursorActive = true
@@ -856,7 +966,7 @@ Panel {
         Text {
           width: parent.width
           textFormat: Text.PlainText
-          text: "A quiet rain overlay for Omarchy, by Vincent Ritter."
+          text: "A quiet rain and snow overlay for Omarchy, by Vincent Ritter."
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.body

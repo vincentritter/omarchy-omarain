@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import "RainModel.js" as RainModel
 
 Item {
@@ -7,11 +8,13 @@ Item {
 
   property string look: "theme"
   property string speed: "calm"
+  property string precip: "rain"
   property bool running: false
-  property color foreground: Color.foreground
-  property color accent: Color.accent
+  property color foreground: Commons.Color.foreground
+  property color accent: Commons.Color.accent
   property int dropCount: 11
-  readonly property real fallScale: RainModel.previewFallScale(speed)
+  readonly property bool snow: RainModel.normalizePrecip(precip) === "snow"
+  readonly property real fallScale: RainModel.previewFallScale(speed) * (snow ? 0.45 : 1)
 
   clip: true
   enabled: false
@@ -43,9 +46,13 @@ Item {
     Rectangle {
       required property int index
       antialiasing: false
-      width: 1 + (index % 2)
-      height: 3 + (index % 4) * 2
-      x: 3 + (index * 17 + index * 3) % Math.max(1, root.width - 6)
+      width: root.snow ? (2 + (index % 2)) : (1 + (index % 2))
+      height: root.snow ? width : (3 + (index % 4) * 2)
+      x: {
+        var base = 3 + (index * 17 + index * 3) % Math.max(1, root.width - 6)
+        if (!root.snow) return base
+        return base + Math.sin(root.t * (1.8 + (index % 3) * 0.5) + index * 1.3) * 3.5
+      }
       y: {
         var span = root.height + height + 6
         if (span <= 0) return -height
