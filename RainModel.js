@@ -1138,11 +1138,12 @@ function settleDrift(state, flake) {
 
   var existing = findGrounded(state, "drift", originX, size * 5)
   if (existing) {
+    var cap = Math.max(size, state.pixel)
     existing.life = Math.min(6.5, existing.life + 0.9)
     existing.maxLife = Math.max(existing.maxLife, existing.life)
-    existing.w = Math.min(size * 10, existing.w + Math.max(1, size))
-    if (existing.w >= size * 4)
-      existing.h = Math.min(size * 3, existing.h + 1)
+    existing.w = Math.max(existing.w, Math.min(cap * 10, existing.w + Math.max(1, size)))
+    if (existing.w >= cap * 4)
+      existing.h = Math.max(existing.h, Math.min(cap * 3, existing.h + 1))
     existing.x = (existing.x + originX) / 2
     existing.y = Math.max(0, state.height - existing.h)
     existing.startAlpha = Math.min(1, existing.startAlpha + 0.1)

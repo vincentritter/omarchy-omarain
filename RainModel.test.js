@@ -982,6 +982,12 @@ test("snowflakes settle into coalescing drifts instead of splashing", () => {
   assert.ok(grown.w > initialW)
   assert.ok(grown.h > 4)
   assert.ok(grown.life >= initialLife)
+  const grownW = grown.w
+  const grownH = grown.h
+  RainModel.spawnDrop(state, { x: grown.x, y: 199, vy: 20, role: "muted", layer: 0, precip: "snow", size: 1 })
+  RainModel.step(state, 0.1)
+  assert.ok(grown.w >= grownW)
+  assert.ok(grown.h >= grownH)
   for (var j = 0; j < 200; j++) RainModel.step(state, 0.05)
   assert.equal(ofKind(state, "drift").length, 0)
 })
