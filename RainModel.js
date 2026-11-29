@@ -829,6 +829,25 @@ function panelSections(look, followWeather, precip) {
   return sections
 }
 
+function fullscreenOn(toplevels, workspaceId, hasFullscreen, specialWorkspaceName, screen) {
+  if (!screen) return false
+  if (!specialWorkspaceName && !hasFullscreen) return false
+  var list = toplevels || []
+  for (var i = 0; i < list.length; i++) {
+    var toplevel = list[i]
+    if (!toplevel || !toplevel.workspace) continue
+    if (specialWorkspaceName) {
+      if (toplevel.workspace.name !== specialWorkspaceName) continue
+    } else if (toplevel.workspace.id !== workspaceId) continue
+    var ipc = toplevel.lastIpcObject
+    if (!ipc || (Number(ipc.fullscreen) & 2) === 0 || !ipc.at || !ipc.size) continue
+    if (ipc.at[0] <= screen.x + 1 && ipc.at[1] <= screen.y + 1
+        && ipc.at[0] + ipc.size[0] >= screen.x + screen.width - 1
+        && ipc.at[1] + ipc.size[1] >= screen.y + screen.height - 1) return true
+  }
+  return false
+}
+
 function forecastUrl(location) {
   var lat = location && location.latitude
   var lon = location && location.longitude
@@ -1586,6 +1605,7 @@ if (typeof module !== "undefined") {
     followWeatherActive: followWeatherActive,
     applyFollowWeather: applyFollowWeather,
     applyIntensityChoice: applyIntensityChoice,
-    panelSections: panelSections
+    panelSections: panelSections,
+    fullscreenOn: fullscreenOn
   }
 }

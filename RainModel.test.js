@@ -1021,3 +1021,19 @@ test("storm lightning triggers a restrained flash and decays back to zero", () =
   for (var j = 0; j < 20; j++) RainModel.step(state, 0.05)
   assert.equal(state.flashAlpha, 0)
 })
+
+test("fullscreen check only matches a real fullscreen window covering the monitor", () => {
+  const screen = { x: 0, y: 0, width: 1920, height: 1080 }
+  const covered = [{ workspace: { id: 1, name: "1" }, lastIpcObject: { fullscreen: 2, at: [0, 0], size: [1920, 1080] } }]
+  const maximized = [{ workspace: { id: 1, name: "1" }, lastIpcObject: { fullscreen: 1, at: [0, 0], size: [1920, 1080] } }]
+  const otherWorkspace = [{ workspace: { id: 2, name: "2" }, lastIpcObject: { fullscreen: 2, at: [0, 0], size: [1920, 1080] } }]
+  const offscreen = [{ workspace: { id: 1, name: "1" }, lastIpcObject: { fullscreen: 2, at: [1920, 0], size: [1920, 1080] } }]
+  const special = [{ workspace: { id: -99, name: "special:magic" }, lastIpcObject: { fullscreen: 2, at: [0, 0], size: [1920, 1080] } }]
+  assert.equal(RainModel.fullscreenOn(covered, 1, true, null, screen), true)
+  assert.equal(RainModel.fullscreenOn(covered, 1, false, null, screen), false)
+  assert.equal(RainModel.fullscreenOn(maximized, 1, true, null, screen), false)
+  assert.equal(RainModel.fullscreenOn(otherWorkspace, 1, true, null, screen), false)
+  assert.equal(RainModel.fullscreenOn(offscreen, 1, true, null, screen), false)
+  assert.equal(RainModel.fullscreenOn(special, 1, false, "special:magic", screen), true)
+  assert.equal(RainModel.fullscreenOn(covered, 1, true, "special:magic", screen), false)
+})
