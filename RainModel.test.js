@@ -742,8 +742,19 @@ test("unknown looks fall back to theme", () => {
   assert.equal(RainModel.normalizeLook("candy"), "candy")
   assert.equal(RainModel.normalizeLook("matrix"), "matrix")
   assert.equal(RainModel.normalizeLook("amber"), "amber")
+  assert.equal(RainModel.normalizeLook("frost"), "frost")
+  assert.equal(RainModel.normalizeLook("ice"), "frost")
   assert.equal(RainModel.normalizeLook("psychedelic"), "theme")
   assert.equal(RainModel.normalizeLook("nope"), "theme")
+})
+
+test("frost look exposes its icy palette and option", () => {
+  assert.equal(RainModel.lookLabel("frost"), "Frost")
+  const frost = RainModel.lookOptions().find(function (opt) { return opt.value === "frost" })
+  assert.ok(frost)
+  assert.equal(frost.label, "Frost")
+  assert.equal(RainModel.paletteHex("frost", "accent").charAt(0), "#")
+  assert.equal(RainModel.lookPreviewColors("frost").length, 3)
 })
 
 test("candy look is labeled Candy", () => {

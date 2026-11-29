@@ -128,6 +128,7 @@ function normalizeLook(value) {
   if (look === "candy") return "candy"
   if (look === "matrix") return "matrix"
   if (look === "amber" || look === "crt") return "amber"
+  if (look === "frost" || look === "ice") return "frost"
   if (look === "theme") return "theme"
   return "theme"
 }
@@ -137,6 +138,7 @@ function lookLabel(look) {
   if (look === "candy") return "Candy"
   if (look === "matrix") return "Matrix"
   if (look === "amber") return "Amber"
+  if (look === "frost") return "Frost"
   return "Theme"
 }
 
@@ -145,7 +147,8 @@ function lookOptions() {
     { value: "theme", label: "Theme" },
     { value: "candy", label: "Candy" },
     { value: "matrix", label: "Matrix" },
-    { value: "amber", label: "Amber" }
+    { value: "amber", label: "Amber" },
+    { value: "frost", label: "Frost" }
   ]
 }
 
@@ -210,7 +213,8 @@ function paletteHex(look, role) {
   var palettes = {
     candy: { muted: "#FF2BD6", foreground: "#00F0FF", accent: "#FFE600" },
     matrix: { muted: "#185318", foreground: "#92be92", accent: "#dbffdb" },
-    amber: { muted: "#E08A00", foreground: "#FFC94A", accent: "#FFE7A0" }
+    amber: { muted: "#E08A00", foreground: "#FFC94A", accent: "#FFE7A0" },
+    frost: { muted: "#6B9EC8", foreground: "#A8D8FF", accent: "#DCF2FF" }
   }
   var palette = palettes[look]
   if (!palette) return ""
