@@ -996,3 +996,28 @@ test("switching precipitation lets in-flight drops keep their kind while new dro
   assert.equal(fresh.precip, "snow")
   assert.equal(RainModel.usesGlyphs("matrix", "glyphs", "snow"), false)
 })
+
+test("storm lightning only fires for torrential rain and thunderstorms, never snow", () => {
+  assert.equal(RainModel.isStormy("torrential", null, "rain"), true)
+  assert.equal(RainModel.isStormy("torrential", null, "snow"), false)
+  assert.equal(RainModel.isStormy("heavy", null, "rain"), false)
+  assert.equal(RainModel.isStormy("auto", 95, "rain", 1.2), true)
+  assert.equal(RainModel.isStormy("auto", 95, "rain", 0), false)
+  assert.equal(RainModel.isStormy("auto", 85, "rain", 1.2), false)
+  assert.equal(RainModel.isStormy("off", 95, "rain", 1.2), false)
+})
+
+test("storm lightning triggers a restrained flash and decays back to zero", () => {
+  const state = RainModel.createState(800, 400, { seed: 4, pixel: 4, mode: "torrential", precip: "rain" })
+  assert.equal(state.flashAlpha, 0)
+  let peak = 0
+  for (var i = 0; i < 600; i++) {
+    RainModel.step(state, 0.05)
+    if (state.flashAlpha > peak) peak = state.flashAlpha
+  }
+  assert.ok(peak >= 0.1)
+  assert.ok(peak <= 0.2)
+  RainModel.setMode(state, "steady")
+  for (var j = 0; j < 20; j++) RainModel.step(state, 0.05)
+  assert.equal(state.flashAlpha, 0)
+})

@@ -104,6 +104,18 @@ function isSnowWeatherCode(code) {
   return (c >= 71 && c <= 77) || c === 85 || c === 86
 }
 
+function isStormy(mode, weatherCode, precip, precipitation) {
+  mode = normalizeMode(mode)
+  if (mode === "off") return false
+  if (resolvePrecip(mode, weatherCode, precip) !== "rain") return false
+  if (mode === "torrential") return true
+  if (mode === "auto") {
+    var c = parseInt(String(weatherCode), 10)
+    return isFinite(c) && c >= 95 && resolveIntensity("auto", weatherCode, 0, precipitation) > 0
+  }
+  return false
+}
+
 function resolvePrecip(mode, weatherCode, precip) {
   if (normalizeMode(mode) === "auto")
     return isSnowWeatherCode(weatherCode) ? "snow" : "rain"
@@ -1210,6 +1222,7 @@ function gatherLive(state) {
 
 function hasLive(state) {
   if (!state) return false
+  if (state.flashAlpha > 0.005) return true
   if (state.live) return state.live.length > 0
   if (!state.cells) return false
   for (var i = 0; i < state.cells.length; i++) {
@@ -1334,10 +1347,15 @@ function createState(width, height, options) {
     intensity: 1,
     dropTarget: 0,
     dropTargetGoal: 0,
+    flashAlpha: 0,
+    flashCooldown: 0,
+    flashEchoDelay: 0,
+    flashEchoPeak: 0,
     cells: [],
     live: [],
     rng: options.rng || mulberry32(seed)
   }
+  state.flashCooldown = 8 + state.rng() * 14
   if (!isFinite(state.weatherCode)) state.weatherCode = null
   if (!isFinite(state.precipitation)) state.precipitation = null
   if (!isFinite(state.windX)) state.windX = 0
@@ -1372,8 +1390,41 @@ function wrapDropX(state, cell) {
   if (cell.x + cell.w < 0) cell.x += width + cell.w
 }
 
+function stepLightning(state, dt) {
+  if (state.flashAlpha > 0)
+    state.flashAlpha = Math.max(0, state.flashAlpha - dt * 0.95)
+  var stormy = isStormy(state.mode, state.weatherCode, state.precip, state.precipitation)
+  if (!stormy) {
+    state.flashEchoDelay = 0
+    state.flashEchoPeak = 0
+    return
+  }
+  if (state.flashEchoDelay > 0) {
+    state.flashEchoDelay -= dt
+    if (state.flashEchoDelay <= 0) {
+      state.flashAlpha = Math.max(state.flashAlpha, state.flashEchoPeak)
+      state.flashEchoDelay = 0
+      state.flashEchoPeak = 0
+    }
+  }
+  state.flashCooldown -= dt
+  if (state.flashCooldown <= 0) {
+    var peak = 0.11 + state.rng() * 0.07
+    state.flashAlpha = peak
+    if (state.rng() < 0.45) {
+      state.flashEchoDelay = 0.11 + state.rng() * 0.08
+      state.flashEchoPeak = peak * 0.65
+    } else {
+      state.flashEchoDelay = 0
+      state.flashEchoPeak = 0
+    }
+    state.flashCooldown = 9 + state.rng() * 15
+  }
+}
+
 function step(state, dt) {
   state.elapsed += dt
+  stepLightning(state, dt)
   if (state.mode === "auto") {
     var next = resolveIntensity("auto", state.weatherCode, state.elapsed, state.precipitation)
     var goal = dropTargetFor(state.width, next)
@@ -1483,6 +1534,7 @@ if (typeof module !== "undefined") {
     precipOptions: precipOptions,
     precipChipIndex: precipChipIndex,
     isSnowWeatherCode: isSnowWeatherCode,
+    isStormy: isStormy,
     resolvePrecip: resolvePrecip,
     activePrecip: activePrecip,
     heroStatus: heroStatus,
