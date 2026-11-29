@@ -24,6 +24,7 @@ function clamp(value, min, max) {
 }
 
 function normalizeSpeed(value) {
+  if (value === "calm" || value === "natural" || value === "hyper") return value
   var speed = String(value || "").replace(/^\s+|\s+$/g, "").toLowerCase()
   if (speed === "natural") return "natural"
   if (speed === "hyper" || speed === "hyper-gravity" || speed === "hypergravity") return "hyper"
@@ -78,6 +79,7 @@ function speedChipIndex(speed) {
 }
 
 function normalizePrecip(value) {
+  if (value === "rain" || value === "snow") return value
   var precip = String(value || "").replace(/^\s+|\s+$/g, "").toLowerCase()
   if (precip === "snow") return "snow"
   return "rain"
@@ -136,6 +138,7 @@ function heroStatus(mode, weatherCode, precip) {
 }
 
 function normalizeLook(value) {
+  if (value === "theme" || value === "candy" || value === "matrix" || value === "amber" || value === "frost") return value
   var look = String(value || "").replace(/^\s+|\s+$/g, "").toLowerCase()
   if (look === "candy") return "candy"
   if (look === "matrix") return "matrix"
@@ -169,6 +172,7 @@ function lookChipIndex(look) {
 }
 
 function normalizeScript(value) {
+  if (value === "pixels" || value === "glyphs") return value
   var script = String(value || "").replace(/^\s+|\s+$/g, "").toLowerCase()
   if (script === "glyphs" || script === "glyph" || script === "text" || script === "matrix")
     return "glyphs"
@@ -223,16 +227,17 @@ function pickCandy(rng) {
   return swatches[Math.floor(roll * swatches.length)] || swatches[0]
 }
 
+var PALETTES = {
+  candy: { muted: "#FF2BD6", foreground: "#00F0FF", accent: "#FFE600" },
+  matrix: { muted: "#185318", foreground: "#92be92", accent: "#dbffdb" },
+  amber: { muted: "#E08A00", foreground: "#FFC94A", accent: "#FFE7A0" },
+  frost: { muted: "#6B9EC8", foreground: "#A8D8FF", accent: "#DCF2FF" }
+}
+
 function paletteHex(look, role) {
   look = normalizeLook(look)
   if (look === "theme") return ""
-  var palettes = {
-    candy: { muted: "#FF2BD6", foreground: "#00F0FF", accent: "#FFE600" },
-    matrix: { muted: "#185318", foreground: "#92be92", accent: "#dbffdb" },
-    amber: { muted: "#E08A00", foreground: "#FFC94A", accent: "#FFE7A0" },
-    frost: { muted: "#6B9EC8", foreground: "#A8D8FF", accent: "#DCF2FF" }
-  }
-  var palette = palettes[look]
+  var palette = PALETTES[look]
   if (!palette) return ""
   if (role === "accent") return palette.accent
   if (role === "muted") return palette.muted
@@ -267,6 +272,8 @@ function lookPreviewColors(look) {
 }
 
 function normalizeMode(value) {
+  if (value === "auto" || value === "off" || value === "light" || value === "steady" || value === "heavy" || value === "torrential")
+    return value
   var mode = String(value || "").replace(/^\s+|\s+$/g, "").toLowerCase()
   if (mode === "off" || mode === "light" || mode === "steady" || mode === "heavy" || mode === "torrential" || mode === "auto")
     return mode
@@ -1457,25 +1464,31 @@ function step(state, dt) {
   }
   easeDropTarget(state, dt)
   var wind = (state.windX || 0) + (state.tiltX || 0)
-  for (var i = 0; i < state.cells.length; i++) {
-    var cell = state.cells[i]
+  var rainBreeze = wind !== 0 ? 0 : breezeAt(state.elapsed, "rain")
+  var snowBreeze = wind !== 0 ? 0 : breezeAt(state.elapsed, "snow")
+  var cells = state.cells
+  var elapsed = state.elapsed
+  var height = state.height
+  for (var i = 0; i < cells.length; i++) {
+    var cell = cells[i]
     if (!cell.alive) continue
     var scale = cell.speedScale || speedScale(state.speed, cell.precip)
     if (cell.kind === "drop") {
       var fall = (cell.baseVy || cell.vy) * scale
       cell.vy = fall
       cell.y += fall * dt
-      var effectiveWind = wind !== 0 ? wind : breezeAt(state.elapsed, cell.precip)
-      var sway = cell.swayAmp ? Math.sin(state.elapsed * cell.swayFreq + cell.swayPhase) * cell.swayAmp : 0
+      var snow = cell.precip === "snow"
+      var effectiveWind = wind !== 0 ? wind : (snow ? snowBreeze : rainBreeze)
+      var sway = cell.swayAmp ? Math.sin(elapsed * cell.swayFreq + cell.swayPhase) * cell.swayAmp : 0
       var dx = effectiveWind * layerWind(cell.layer, cell.precip) + sway
       if (dx !== 0) {
         cell.x += dx * dt
         wrapDropX(state, cell)
       }
       if (cell.alpha !== cell.targetAlpha) fadeDrop(cell)
-      if (usesGlyphs(cell.look, cell.script, cell.precip)) {
-        if (cell.y + cell.h >= state.height) {
-          cell.y = state.height - cell.h
+      if (!snow && cell.look === "matrix" && cell.script === "glyphs") {
+        if (cell.y + cell.h >= height) {
+          cell.y = height - cell.h
           if (cell.trailGlyphs && cell.trailGlyphs.length > 1) {
             cell.collapseAcc = (cell.collapseAcc || 0) + dt
             while (cell.collapseAcc >= 0.05 && cell.trailGlyphs.length > 1) {
@@ -1495,15 +1508,15 @@ function step(state, dt) {
         }
         continue
       }
-      if (cell.y + cell.h >= state.height) {
-        if (cell.precip === "snow") settleDrift(state, cell)
+      if (cell.y + cell.h >= height) {
+        if (snow) settleDrift(state, cell)
         else splashFrom(state, cell)
       }
       continue
     }
     if (cell.kind === "puddle" || cell.kind === "drift") {
       cell.life -= dt
-      cell.y = Math.max(0, state.height - cell.h)
+      cell.y = Math.max(0, height - cell.h)
       cell.vx = 0
       cell.vy = 0
       if (cell.life <= 0) {
@@ -1516,13 +1529,13 @@ function step(state, dt) {
     cell.vy += 520 * scale * dt
     cell.x += cell.vx * dt
     cell.y += cell.vy * dt
-    if (cell.kind === "splash" && cell.vy > 0 && cell.y + cell.h >= state.height) {
-      cell.y = state.height - cell.h
+    if (cell.kind === "splash" && cell.vy > 0 && cell.y + cell.h >= height) {
+      cell.y = height - cell.h
       cell.vy *= -0.32
       cell.vx *= 0.7
     }
     cell.life -= dt
-    if (cell.life <= 0 || cell.y > state.height + state.pixel) {
+    if (cell.life <= 0 || cell.y > height + state.pixel) {
       cell.alive = false
       continue
     }
