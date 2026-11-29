@@ -495,7 +495,7 @@ test("mode file stores a known mode", () => {
   assert.equal(RainModel.parseStateFile("").resumeMode, "auto")
   assert.equal(
     RainModel.stateFileBody("heavy", 80, "calm", "theme", "pixels", "heavy"),
-    '{\n  "mode": "heavy",\n  "weatherCode": 80,\n  "speed": "calm",\n  "look": "theme",\n  "script": "pixels",\n  "resumeMode": "heavy",\n  "intensity": "heavy"\n}\n'
+    '{\n  "mode": "heavy",\n  "weatherCode": 80,\n  "speed": "calm",\n  "look": "theme",\n  "script": "pixels",\n  "resumeMode": "heavy",\n  "intensity": "heavy",\n  "precip": "rain"\n}\n'
   )
 })
 
@@ -659,14 +659,16 @@ test("state files larger than the cap are ignored", () => {
   assert.equal(parsed.mode, "auto")
 })
 
-test("matrix look keeps glyphs on the extra panel section", () => {
-  assert.deepEqual(RainModel.panelSections("theme"), ["power", "weather", "intensity", "speed", "look"])
-  assert.deepEqual(RainModel.panelSections("matrix"), ["power", "weather", "intensity", "speed", "look", "glyphs"])
+test("matrix look keeps glyphs on the extra panel section for rain", () => {
+  assert.deepEqual(RainModel.panelSections("theme"), ["power", "weather", "precip", "intensity", "speed", "look"])
+  assert.deepEqual(RainModel.panelSections("matrix"), ["power", "weather", "precip", "intensity", "speed", "look", "glyphs"])
+  assert.deepEqual(RainModel.panelSections("matrix", false, "snow"), ["power", "weather", "precip", "intensity", "speed", "look"])
 })
 
-test("follow weather hides the intensity slider section", () => {
+test("follow weather hides the precip and intensity sections", () => {
   assert.deepEqual(RainModel.panelSections("theme", true), ["power", "weather", "speed", "look"])
   assert.deepEqual(RainModel.panelSections("matrix", true), ["power", "weather", "speed", "look", "glyphs"])
+  assert.deepEqual(RainModel.panelSections("matrix", true, "snow"), ["power", "weather", "speed", "look"])
 })
 
 test("matrix script cycles between pixels and glyphs", () => {
@@ -868,4 +870,118 @@ test("locate URL geocodes a name and otherwise uses IP geo", () => {
   assert.ok(named.indexOf("geocoding-api.open-meteo.com") !== -1)
   assert.ok(named.indexOf("Krakow") !== -1)
   assert.equal(RainModel.locateUrl({}), "https://get.geojs.io/v1/ip/geo.json")
+})
+
+test("unknown precipitation types fall back to rain", () => {
+  assert.equal(RainModel.normalizePrecip("rain"), "rain")
+  assert.equal(RainModel.normalizePrecip("snow"), "snow")
+  assert.equal(RainModel.normalizePrecip("SNOW"), "snow")
+  assert.equal(RainModel.normalizePrecip("hail"), "rain")
+  assert.equal(RainModel.precipLabel("snow"), "Snow")
+  assert.equal(RainModel.precipLabel("rain"), "Rain")
+  assert.equal(RainModel.precipChipIndex("rain"), 0)
+  assert.equal(RainModel.precipChipIndex("snow"), 1)
+})
+
+test("follow weather switches automatically between rain and snow from WMO codes", () => {
+  assert.equal(RainModel.isSnowWeatherCode(71), true)
+  assert.equal(RainModel.isSnowWeatherCode(75), true)
+  assert.equal(RainModel.isSnowWeatherCode(77), true)
+  assert.equal(RainModel.isSnowWeatherCode(85), true)
+  assert.equal(RainModel.isSnowWeatherCode(86), true)
+  assert.equal(RainModel.isSnowWeatherCode(61), false)
+  assert.equal(RainModel.isSnowWeatherCode(80), false)
+  assert.equal(RainModel.isSnowWeatherCode(95), false)
+  assert.equal(RainModel.resolvePrecip("auto", 73, "rain"), "snow")
+  assert.equal(RainModel.resolvePrecip("auto", 85, "rain"), "snow")
+  assert.equal(RainModel.resolvePrecip("auto", 61, "snow"), "rain")
+  assert.equal(RainModel.resolvePrecip("steady", 61, "snow"), "snow")
+  assert.equal(RainModel.activePrecip("off", "auto", 73, "rain"), "snow")
+  assert.equal(RainModel.activePrecip("off", "steady", 61, "snow"), "snow")
+})
+
+test("hero status names snow or rain in manual modes", () => {
+  assert.equal(RainModel.heroStatus("steady", null, "snow"), "Steady snow")
+  assert.equal(RainModel.heroStatus("heavy", null, "rain"), "Heavy rain")
+  assert.equal(RainModel.heroStatus("auto", 85, "rain"), "Snow showers")
+  assert.equal(RainModel.heroStatus("off", 85, "snow"), "Paused")
+})
+
+test("state file persists precipitation type and defaults legacy files to rain", () => {
+  assert.equal(RainModel.parseStateFile('{"mode":"steady"}').precip, "rain")
+  const body = RainModel.stateFileBody("steady", 73, "calm", "theme", "pixels", "steady", "steady", "snow")
+  const parsed = RainModel.parseStateFile(body)
+  assert.equal(parsed.precip, "snow")
+  const merged = RainModel.mergeState(body, "heavy", null, null, null, null, null, null)
+  assert.equal(merged.precip, "snow")
+  const switched = RainModel.mergeState(body, null, null, null, null, null, null, null, "rain")
+  assert.equal(switched.precip, "rain")
+})
+
+test("snowflakes spawn as square flakes falling slower than rain", () => {
+  const rain = RainModel.createState(1280, 720, { seed: 5, pixel: 4, mode: "steady", precip: "rain" })
+  const snow = RainModel.createState(1280, 720, { seed: 5, pixel: 4, mode: "steady", precip: "snow" })
+  const flakes = ofKind(snow, "drop")
+  assert.ok(flakes.length > 0)
+  flakes.forEach(function (flake) {
+    assert.equal(flake.precip, "snow")
+    assert.equal(flake.w, flake.h)
+    assert.equal(flake.trail, 1)
+    assert.ok(flake.swayAmp > 0)
+    assert.ok(flake.swayFreq > 0)
+  })
+  const avg = function (list) {
+    return list.reduce(function (sum, d) { return sum + d.vy }, 0) / list.length
+  }
+  assert.ok(avg(flakes) < avg(ofKind(rain, "drop")) * 0.5)
+  assert.ok(RainModel.speedScale("hyper", "snow") < RainModel.speedScale("hyper", "rain"))
+})
+
+test("snowflakes sway laterally and catch an ambient breeze when wind is calm", () => {
+  const state = RainModel.createState(800, 400, { seed: 3, pixel: 4, mode: "steady", precip: "snow" })
+  state.cells.forEach(function (cell) { cell.alive = false })
+  state.dropTarget = 0
+  state.dropTargetGoal = 0
+  const flake = RainModel.spawnDrop(state, { x: 200, y: 20, vy: 20, layer: 1, role: "muted", precip: "snow" })
+  const startX = flake.x
+  for (var i = 0; i < 15; i++) RainModel.step(state, 0.1)
+  assert.notEqual(flake.x, startX)
+  assert.ok(Math.abs(RainModel.breezeAt(7, "snow")) > Math.abs(RainModel.breezeAt(7, "rain")))
+})
+
+test("snowflakes settle into coalescing drifts instead of splashing", () => {
+  const state = RainModel.createState(400, 200, { seed: 9, pixel: 4, mode: "steady", precip: "snow" })
+  state.cells.forEach(function (cell) { cell.alive = false })
+  state.dropTarget = 0
+  state.dropTargetGoal = 0
+  RainModel.spawnDrop(state, { x: 80, y: 196, vy: 40, role: "accent", layer: 2, precip: "snow", size: 4 })
+  RainModel.step(state, 0.1)
+  assert.equal(ofKind(state, "splash").length, 0)
+  assert.equal(ofKind(state, "spark").length, 0)
+  const drifts = ofKind(state, "drift")
+  assert.ok(drifts.length >= 1)
+  assert.ok(drifts[0].y + drifts[0].h >= state.height - 1)
+  const initialW = drifts[0].w
+  const initialLife = drifts[0].life
+  for (var k = 0; k < 4; k++) {
+    RainModel.spawnDrop(state, { x: 82, y: 196, vy: 40, role: "foreground", layer: 2, precip: "snow", size: 4 })
+    RainModel.step(state, 0.1)
+  }
+  const grown = ofKind(state, "drift")[0]
+  assert.ok(grown.w > initialW)
+  assert.ok(grown.h > 4)
+  assert.ok(grown.life >= initialLife)
+  for (var j = 0; j < 200; j++) RainModel.step(state, 0.05)
+  assert.equal(ofKind(state, "drift").length, 0)
+})
+
+test("switching precipitation lets in-flight drops keep their kind while new drops use the new kind", () => {
+  const state = RainModel.createState(400, 300, { seed: 2, pixel: 4, mode: "auto", weatherCode: 61, precipitation: 0.5 })
+  const first = ofKind(state, "drop")[0]
+  assert.equal(first.precip, "rain")
+  RainModel.configure(state, { weatherCode: 73, precipitation: 0.8 })
+  assert.equal(first.precip, "rain")
+  const fresh = RainModel.spawnDrop(state, { x: 40, y: 20 })
+  assert.equal(fresh.precip, "snow")
+  assert.equal(RainModel.usesGlyphs("matrix", "glyphs", "snow"), false)
 })

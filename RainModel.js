@@ -31,8 +31,13 @@ function normalizeSpeed(value) {
   return "calm"
 }
 
-function speedScale(speed) {
+function speedScale(speed, precip) {
   speed = normalizeSpeed(speed)
+  if (precip !== undefined && normalizePrecip(precip) === "snow") {
+    if (speed === "natural") return 1.9
+    if (speed === "hyper") return 4.2
+    return 1
+  }
   if (speed === "natural") return 3.5
   if (speed === "hyper") return 16
   return 1
@@ -72,6 +77,52 @@ function speedChipIndex(speed) {
   return chipIndex(speedOptions(), normalizeSpeed(speed))
 }
 
+function normalizePrecip(value) {
+  var precip = String(value || "").replace(/^\s+|\s+$/g, "").toLowerCase()
+  if (precip === "snow") return "snow"
+  return "rain"
+}
+
+function precipLabel(precip) {
+  return normalizePrecip(precip) === "snow" ? "Snow" : "Rain"
+}
+
+function precipOptions() {
+  return [
+    { value: "rain", label: "Rain" },
+    { value: "snow", label: "Snow" }
+  ]
+}
+
+function precipChipIndex(precip) {
+  return chipIndex(precipOptions(), normalizePrecip(precip))
+}
+
+function isSnowWeatherCode(code) {
+  var c = parseInt(String(code), 10)
+  if (!isFinite(c)) return false
+  return (c >= 71 && c <= 77) || c === 85 || c === 86
+}
+
+function resolvePrecip(mode, weatherCode, precip) {
+  if (normalizeMode(mode) === "auto")
+    return isSnowWeatherCode(weatherCode) ? "snow" : "rain"
+  return normalizePrecip(precip)
+}
+
+function activePrecip(mode, resumeMode, weatherCode, precip) {
+  var effective = normalizeMode(mode)
+  if (effective === "off") effective = normalizeMode(resumeMode)
+  return resolvePrecip(effective, weatherCode, precip)
+}
+
+function heroStatus(mode, weatherCode, precip) {
+  mode = normalizeMode(mode)
+  if (mode === "auto") return weatherHint(weatherCode)
+  if (mode === "off") return "Paused"
+  return modeLabel(mode) + " " + normalizePrecip(precip)
+}
+
 function normalizeLook(value) {
   var look = String(value || "").replace(/^\s+|\s+$/g, "").toLowerCase()
   if (look === "candy") return "candy"
@@ -109,7 +160,8 @@ function cycleScript(script) {
   return normalizeScript(script) === "glyphs" ? "pixels" : "glyphs"
 }
 
-function usesGlyphs(look, script) {
+function usesGlyphs(look, script, precip) {
+  if (precip !== undefined && normalizePrecip(precip) === "snow") return false
   return normalizeLook(look) === "matrix" && normalizeScript(script) === "glyphs"
 }
 
@@ -313,10 +365,16 @@ function smoothTilt(prev, next) {
   return a * 0.8 + b * 0.2
 }
 
-function layerWind(layer) {
-  if (layer === 0) return 1
-  if (layer === 1) return 0.58
-  return 0.28
+function layerWind(layer, precip) {
+  var base = layer === 0 ? 1 : (layer === 1 ? 0.58 : 0.28)
+  if (precip !== undefined && normalizePrecip(precip) === "snow") return base * 1.35
+  return base
+}
+
+function breezeAt(elapsed, precip) {
+  var t = Number(elapsed) || 0
+  var wave = 0.65 * Math.sin(t * 2 * Math.PI / 29) + 0.35 * Math.sin(t * 2 * Math.PI / 67 + 1.1)
+  return wave * (normalizePrecip(precip) === "snow" ? 18 : 6)
 }
 
 function weatherCodeFromPayload(raw) {
@@ -536,7 +594,8 @@ function parseStateFile(raw) {
     look: "theme",
     script: "pixels",
     resumeMode: "auto",
-    intensity: "steady"
+    intensity: "steady",
+    precip: "rain"
   }
   try {
     var data = boundedJson(raw, 65536)
@@ -545,6 +604,7 @@ function parseStateFile(raw) {
     out.mode = normalizeMode(data.mode)
     out.speed = normalizeSpeed(data.speed)
     out.look = normalizeLook(data.look)
+    out.precip = normalizePrecip(data.precip)
     if (data.script == null || data.script === "")
       out.script = defaultScriptForLook(out.look)
     else
@@ -570,7 +630,7 @@ function parseModeFile(raw) {
   return parseStateFile(raw).mode
 }
 
-function stateFileBody(mode, weatherCode, speed, look, script, resumeMode, intensity) {
+function stateFileBody(mode, weatherCode, speed, look, script, resumeMode, intensity, precip) {
   var nextMode = normalizeMode(mode)
   var resume = normalizeMode(resumeMode)
   if (resume === "off") resume = "auto"
@@ -585,14 +645,15 @@ function stateFileBody(mode, weatherCode, speed, look, script, resumeMode, inten
   body += ",\n  \"script\": \"" + normalizeScript(script) + "\""
   body += ",\n  \"resumeMode\": \"" + resume + "\""
   body += ",\n  \"intensity\": \"" + nextIntensity + "\""
+  body += ",\n  \"precip\": \"" + normalizePrecip(precip) + "\""
   return body + "\n}\n"
 }
 
 function modeFileBody(mode) {
-  return stateFileBody(mode, null, "calm", "theme", "pixels", mode)
+  return stateFileBody(mode, null, "calm", "theme", "pixels", mode, "steady", "rain")
 }
 
-function mergeState(raw, mode, weatherCode, speed, look, script, resumeMode, intensity) {
+function mergeState(raw, mode, weatherCode, speed, look, script, resumeMode, intensity, precip) {
   var current = parseStateFile(raw)
   var nextMode = mode === undefined || mode === null || mode === "" ? current.mode : normalizeMode(mode)
   var nextCode = weatherCode != null && weatherCode !== "" && isFinite(Number(weatherCode))
@@ -607,6 +668,9 @@ function mergeState(raw, mode, weatherCode, speed, look, script, resumeMode, int
   var nextIntensity = intensity === undefined || intensity === null || intensity === ""
     ? current.intensity
     : normalizeIntensity(intensity)
+  var nextPrecip = precip === undefined || precip === null || precip === ""
+    ? current.precip
+    : normalizePrecip(precip)
   if (nextResume === "off") nextResume = "auto"
   if (nextMode !== "off") nextResume = nextMode
   if (isManualIntensity(nextMode)) nextIntensity = nextMode
@@ -617,7 +681,8 @@ function mergeState(raw, mode, weatherCode, speed, look, script, resumeMode, int
     look: nextLook,
     script: nextScript,
     resumeMode: nextResume,
-    intensity: nextIntensity
+    intensity: nextIntensity,
+    precip: nextPrecip
   }
 }
 
@@ -740,11 +805,11 @@ function applyIntensityChoice(state, next) {
   return { mode: intensity, intensity: intensity, resumeMode: intensity }
 }
 
-function panelSections(look, followWeather) {
+function panelSections(look, followWeather, precip) {
   var sections = ["power", "weather"]
-  if (!followWeather) sections.push("intensity")
+  if (!followWeather) sections.push("precip", "intensity")
   sections.push("speed", "look")
-  if (normalizeLook(look) === "matrix") sections.push("glyphs")
+  if (usesGlyphs(look, "glyphs", precip)) sections.push("glyphs")
   return sections
 }
 
@@ -772,6 +837,7 @@ function blankCell() {
   return {
     alive: false,
     kind: "drop",
+    precip: "rain",
     layer: 0,
     x: 0,
     y: 0,
@@ -780,6 +846,9 @@ function blankCell() {
     vx: 0,
     vy: 0,
     baseVy: 0,
+    swayPhase: 0,
+    swayFreq: 0,
+    swayAmp: 0,
     trail: 1,
     glyph: "",
     trailGlyphs: "",
@@ -855,10 +924,29 @@ function layerSize(layer, pixel, rng) {
   return rng() < 0.22 ? base + 1 : base
 }
 
+function layerSnowSize(layer, pixel, rng) {
+  var base = Math.max(1, pixel || 3)
+  if (layer === 0) return rng() < 0.6 ? 1 : 2
+  if (layer === 1) return Math.max(2, base - 1)
+  return rng() < 0.35 ? base + 1 : base
+}
+
 function layerSpeed(layer, rng) {
   if (layer === 0) return 42 + rng() * 38
   if (layer === 1) return 98 + rng() * 52
   return 178 + rng() * 90
+}
+
+function layerSnowSpeed(layer, rng) {
+  if (layer === 0) return 14 + rng() * 12
+  if (layer === 1) return 28 + rng() * 20
+  return 50 + rng() * 28
+}
+
+function layerSnowSway(layer, rng) {
+  if (layer === 0) return 6 + rng() * 6
+  if (layer === 1) return 12 + rng() * 10
+  return 18 + rng() * 14
 }
 
 function layerTrail(layer, role) {
@@ -886,9 +974,12 @@ function clampDropX(state, x, size) {
 function paintDrop(cell, state, spec) {
   var role = spec.role || "muted"
   var layer = spec.layer != null ? spec.layer : 1
-  var size = spec.size != null ? spec.size : layerSize(layer, state.pixel, state.rng)
+  var precip = spec.precip != null ? normalizePrecip(spec.precip) : resolvePrecip(state.mode, state.weatherCode, state.precip)
+  var snow = precip === "snow"
+  var size = spec.size != null ? spec.size : (snow ? layerSnowSize(layer, state.pixel, state.rng) : layerSize(layer, state.pixel, state.rng))
   cell.alive = true
   cell.kind = "drop"
+  cell.precip = precip
   cell.layer = layer
   cell.role = role
   cell.w = size
@@ -897,10 +988,13 @@ function paintDrop(cell, state, spec) {
   cell.vx = 0
   cell.look = spec.look || state.look || "theme"
   cell.script = spec.script || state.script || "pixels"
-  cell.speedScale = spec.speedScale != null ? spec.speedScale : speedScale(state.speed)
+  cell.speedScale = spec.speedScale != null ? spec.speedScale : speedScale(state.speed, precip)
   cell.baseVy = spec.vy
   cell.vy = spec.vy * cell.speedScale
-  cell.trail = spec.trail != null ? spec.trail : layerTrail(layer, role)
+  cell.swayPhase = snow ? state.rng() * Math.PI * 2 : 0
+  cell.swayFreq = snow ? (0.7 + state.rng() * 1.1) : 0
+  cell.swayAmp = snow ? layerSnowSway(layer, state.rng) : 0
+  cell.trail = spec.trail != null ? spec.trail : (snow ? 1 : layerTrail(layer, role))
   cell.h = size * cell.trail
   var baseAlpha = spec.alpha != null ? spec.alpha : alphaFor(role)
   cell.targetAlpha = spec.alpha != null ? spec.alpha : baseAlpha * layerAlpha(layer)
@@ -921,13 +1015,15 @@ function spawnDrop(state, spec) {
   var cell = freeCell(state)
   var role = spec.role || roleFor(dropCount(state), state.rng)
   var layer = spec.layer != null ? spec.layer : pickLayer(state.rng)
+  var precip = spec.precip != null ? normalizePrecip(spec.precip) : resolvePrecip(state.mode, state.weatherCode, state.precip)
   paintDrop(cell, state, {
     role: role,
     layer: layer,
+    precip: precip,
     size: spec.size,
     x: spec.x != null ? spec.x : state.rng() * state.width,
     y: spec.y != null ? spec.y : state.rng() * (state.height + 80) - 80,
-    vy: spec.vy != null ? spec.vy : layerSpeed(layer, state.rng),
+    vy: spec.vy != null ? spec.vy : (precip === "snow" ? layerSnowSpeed(layer, state.rng) : layerSpeed(layer, state.rng)),
     trail: spec.trail,
     alpha: spec.alpha
   })
@@ -957,17 +1053,17 @@ function spawnBurst(state, spec) {
   return cell
 }
 
-function findPuddle(state, x, reach) {
+function findGrounded(state, kind, x, reach) {
   for (var i = 0; i < state.cells.length; i++) {
     var cell = state.cells[i]
-    if (!cell.alive || cell.kind !== "puddle") continue
+    if (!cell.alive || cell.kind !== kind) continue
     if (Math.abs(cell.x - x) <= reach) return cell
   }
   return null
 }
 
 function collectPuddle(state, drop, originX, originY, size) {
-  var existing = findPuddle(state, originX, size * 5)
+  var existing = findGrounded(state, "puddle", originX, size * 5)
   if (existing) {
     existing.life = Math.min(3.2, existing.life + 0.55)
     existing.maxLife = Math.max(existing.maxLife, existing.life)
@@ -995,6 +1091,46 @@ function collectPuddle(state, drop, originX, originY, size) {
       size: i === 0 ? size : Math.max(1, size - 1),
       alpha: 0.82,
       life: 1.5 + state.rng() * 1.2
+    })
+  }
+}
+
+function settleDrift(state, flake) {
+  var originX = flake.x
+  var size = Math.max(1, flake.w || state.pixel)
+  var originY = Math.max(0, state.height - size)
+  flake.alive = false
+
+  var existing = findGrounded(state, "drift", originX, size * 5)
+  if (existing) {
+    existing.life = Math.min(6.5, existing.life + 0.9)
+    existing.maxLife = Math.max(existing.maxLife, existing.life)
+    existing.w = Math.min(size * 10, existing.w + Math.max(1, size))
+    if (existing.w >= size * 4)
+      existing.h = Math.min(size * 3, existing.h + 1)
+    existing.x = (existing.x + originX) / 2
+    existing.y = Math.max(0, state.height - existing.h)
+    existing.startAlpha = Math.min(1, existing.startAlpha + 0.1)
+    existing.alpha = existing.startAlpha
+    if (flake.tint) existing.tint = flake.tint
+    return
+  }
+  var count = 1 + Math.floor(state.rng() * 2)
+  for (var i = 0; i < count; i++) {
+    spawnBurst(state, {
+      kind: "drift",
+      role: flake.role,
+      tint: flake.tint,
+      look: flake.look,
+      script: flake.script,
+      speedScale: flake.speedScale,
+      x: originX + (state.rng() - 0.5) * size * 2,
+      y: originY,
+      vx: 0,
+      vy: 0,
+      size: i === 0 ? size : Math.max(1, size - 1),
+      alpha: Math.min(1, flake.startAlpha + 0.08),
+      life: 3.5 + state.rng() * 2.5
     })
   }
 }
@@ -1164,6 +1300,7 @@ function configure(state, options) {
   if (options.speed !== undefined) setSpeed(state, options.speed)
   if (options.look !== undefined) state.look = normalizeLook(options.look)
   if (options.script !== undefined) state.script = normalizeScript(options.script)
+  if (options.precip !== undefined) state.precip = normalizePrecip(options.precip)
   if (options.precipitation !== undefined) {
     var precip = options.precipitation == null || options.precipitation === "" ? null : Number(options.precipitation)
     state.precipitation = isFinite(precip) ? precip : null
@@ -1188,6 +1325,7 @@ function createState(width, height, options) {
     speed: normalizeSpeed(options.speed || "calm"),
     look: normalizeLook(options.look || "theme"),
     script: normalizeScript(options.script || defaultScriptForLook(options.look || "theme")),
+    precip: normalizePrecip(options.precip || "rain"),
     elapsed: 0,
     intensity: 1,
     dropTarget: 0,
@@ -1239,22 +1377,24 @@ function step(state, dt) {
       applyIntensity(state, next)
   }
   easeDropTarget(state, dt)
-  var fieldScale = speedScale(state.speed)
   var wind = (state.windX || 0) + (state.tiltX || 0)
   for (var i = 0; i < state.cells.length; i++) {
     var cell = state.cells[i]
     if (!cell.alive) continue
-    var scale = cell.speedScale || fieldScale
+    var scale = cell.speedScale || speedScale(state.speed, cell.precip)
     if (cell.kind === "drop") {
       var fall = (cell.baseVy || cell.vy) * scale
       cell.vy = fall
       cell.y += fall * dt
-      if (wind !== 0) {
-        cell.x += wind * layerWind(cell.layer) * dt
+      var effectiveWind = wind !== 0 ? wind : breezeAt(state.elapsed, cell.precip)
+      var sway = cell.swayAmp ? Math.sin(state.elapsed * cell.swayFreq + cell.swayPhase) * cell.swayAmp : 0
+      var dx = effectiveWind * layerWind(cell.layer, cell.precip) + sway
+      if (dx !== 0) {
+        cell.x += dx * dt
         wrapDropX(state, cell)
       }
       if (cell.alpha !== cell.targetAlpha) fadeDrop(cell)
-      if (usesGlyphs(cell.look, cell.script)) {
+      if (usesGlyphs(cell.look, cell.script, cell.precip)) {
         if (cell.y + cell.h >= state.height) {
           cell.y = state.height - cell.h
           if (cell.trailGlyphs && cell.trailGlyphs.length > 1) {
@@ -1276,12 +1416,15 @@ function step(state, dt) {
         }
         continue
       }
-      if (cell.y + cell.h >= state.height) splashFrom(state, cell)
+      if (cell.y + cell.h >= state.height) {
+        if (cell.precip === "snow") settleDrift(state, cell)
+        else splashFrom(state, cell)
+      }
       continue
     }
-    if (cell.kind === "puddle") {
+    if (cell.kind === "puddle" || cell.kind === "drift") {
       cell.life -= dt
-      cell.y = state.height - cell.h
+      cell.y = Math.max(0, state.height - cell.h)
       cell.vx = 0
       cell.vy = 0
       if (cell.life <= 0) {
@@ -1331,6 +1474,15 @@ if (typeof module !== "undefined") {
     speedLabel: speedLabel,
     speedOptions: speedOptions,
     speedChipIndex: speedChipIndex,
+    normalizePrecip: normalizePrecip,
+    precipLabel: precipLabel,
+    precipOptions: precipOptions,
+    precipChipIndex: precipChipIndex,
+    isSnowWeatherCode: isSnowWeatherCode,
+    resolvePrecip: resolvePrecip,
+    activePrecip: activePrecip,
+    heroStatus: heroStatus,
+    breezeAt: breezeAt,
     normalizeLook: normalizeLook,
     lookLabel: lookLabel,
     lookOptions: lookOptions,
