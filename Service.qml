@@ -72,14 +72,19 @@ Item {
     return n + (screen ? Math.round(screen.width || 0) : 0)
   }
 
-  function fillFor(role, alpha, tint, look) {
+  readonly property string themeFg: String(Commons.Color.foreground)
+  readonly property string themeAccent: String(Commons.Color.accent)
+  property int themeRev: 0
+  onThemeFgChanged: themeRev++
+  onThemeAccentChanged: themeRev++
+
+  function baseColorFor(role, tint, look, themeFg, themeAccent) {
     var useLook = look || root.look
-    if (useLook === "candy" && tint)
-      return Util.alpha(tint, alpha)
+    if (useLook === "candy" && tint) return tint
+    if (useLook === "theme") return role === "accent" ? themeAccent : themeFg
     var hex = RainModel.paletteHex(useLook, role)
-    if (hex) return Util.alpha(hex, alpha)
-    var base = role === "accent" ? Commons.Color.accent : Commons.Color.foreground
-    return Util.alpha(base, alpha)
+    if (hex) return hex
+    return role === "accent" ? themeAccent : themeFg
   }
 
   function bumpConfig() {
@@ -218,6 +223,7 @@ Item {
     stateWrite.pending = RainModel.stateFileBody(root.mode, root.weatherCode, root.speed, root.look, root.script, root.resumeMode, root.intensity, root.precip)
     stateWrite.command = root.helperCmd(["write", "omarain.json"])
     stateWrite.running = false
+    stateWrite.stdinEnabled = true
     stateWrite.running = true
   }
 
@@ -384,7 +390,6 @@ Item {
         var raw = String(text || "").trim()
         if (!raw) {
           root.tiltMisses += 1
-          if (root.tiltMisses >= 5) tiltTimer.running = false
           return
         }
         root.tiltMisses = 0
@@ -394,14 +399,13 @@ Item {
     onExited: function(code) {
       if (code === 0) return
       root.tiltMisses += 1
-      if (root.tiltMisses >= 5) tiltTimer.running = false
     }
   }
 
   Timer {
     id: tiltTimer
     interval: 120
-    running: true
+    running: root.raining && root.tiltMisses < 5
     repeat: true
     onTriggered: if (!tiltProc.running) tiltProc.running = true
   }
@@ -450,12 +454,16 @@ Item {
       required property var modelData
 
       property var sim: null
-      property var live: []
-      property int liveN: 0
-      property int frame: 0
+      property var cellRect: []
+      property var cellGlyph: []
+      property var freeRects: []
+      property var freeGlyphs: []
+      property int shownCount: 0
+      property real lastTickMs: 0
       property real flashAlpha: 0
       property bool draining: false
       readonly property int liveCap: 512
+      readonly property int glyphSize: 11
       readonly property bool underFullscreen: root.fullscreenOn(modelData)
 
       screen: modelData
@@ -527,18 +535,134 @@ Item {
         function onPrecipChanged() { panel.syncSim() }
       }
 
-      FrameAnimation {
+      function syncField() {
+        var cells = panel.sim ? panel.sim.cells : null
+        var len = cells ? cells.length : 0
+        var themeFg = root.themeFg
+        var themeAccent = root.themeAccent
+        var themeRev = root.themeRev
+        var cellRect = panel.cellRect
+        var cellGlyph = panel.cellGlyph
+        var freeRects = panel.freeRects
+        var freeGlyphs = panel.freeGlyphs
+        var shown = panel.shownCount
+        var cap = panel.liveCap
+        var glyphSize = panel.glyphSize
+
+        for (var i = 0; i < len; i++) {
+          var c = cells[i]
+          var alive = !!(c && c.alive && c.alpha > 0.02)
+          var glyph = alive && c.kind === "drop" && c.look === "matrix" && c.script === "glyphs" && c.precip !== "snow"
+          var rs = cellRect[i]
+          if (rs && (!alive || glyph)) {
+            if (rs.v) { rs.v = false; rs.item.visible = false }
+            cellRect[i] = null
+            freeRects.push(rs)
+            shown--
+          }
+          var gs = cellGlyph[i]
+          if (gs && (!alive || !glyph)) {
+            if (gs.v) { gs.v = false; gs.item.visible = false }
+            cellGlyph[i] = null
+            freeGlyphs.push(gs)
+            shown--
+          }
+        }
+
+        for (var i = 0; i < len; i++) {
+          var cell = cells[i]
+          if (!cell || !cell.alive || cell.alpha <= 0.02) continue
+          var isDrop = cell.kind === "drop"
+          var isGlyph = isDrop && cell.look === "matrix" && cell.script === "glyphs" && cell.precip !== "snow"
+          var cz = isDrop ? (cell.layer || 0) : 3
+          if (!isGlyph) {
+            var rslot = cellRect[i]
+            if (!rslot) {
+              if (shown >= cap) continue
+              rslot = freeRects.length > 0 ? freeRects.pop() : null
+              if (!rslot) {
+                var ritem = rectDelegate.createObject(field)
+                if (!ritem) continue
+                rslot = { item: ritem, x: -9999, y: -9999, w: -1, h: -1, z: -1, a: -1, c: "", lk: "", rl: "", tn: "", tr: -1, v: false }
+              }
+              cellRect[i] = rslot
+              shown++
+            }
+            var item = rslot.item
+            var rx = Math.round(cell.x)
+            var ry = Math.round(cell.y)
+            if (rslot.x !== rx) { rslot.x = rx; item.x = rx }
+            if (rslot.y !== ry) { rslot.y = ry; item.y = ry }
+            if (rslot.w !== cell.w) { rslot.w = cell.w; item.width = cell.w }
+            if (rslot.h !== cell.h) { rslot.h = cell.h; item.height = cell.h }
+            if (rslot.z !== cz) { rslot.z = cz; item.z = cz }
+            var ra = Math.round(cell.alpha * 20) / 20
+            if (rslot.a !== ra) { rslot.a = ra; item.opacity = ra }
+            if (rslot.lk !== cell.look || rslot.rl !== cell.role || rslot.tn !== cell.tint || (cell.look === "theme" && rslot.tr !== themeRev)) {
+              var rc = root.baseColorFor(cell.role, cell.tint, cell.look, themeFg, themeAccent)
+              rslot.lk = cell.look
+              rslot.rl = cell.role
+              rslot.tn = cell.tint
+              rslot.tr = themeRev
+              if (rslot.c !== rc) { rslot.c = rc; item.color = rc }
+            }
+            if (!rslot.v) { rslot.v = true; item.visible = true }
+          } else {
+            var gslot = cellGlyph[i]
+            if (!gslot) {
+              if (shown >= cap) continue
+              gslot = freeGlyphs.length > 0 ? freeGlyphs.pop() : null
+              if (!gslot) {
+                var gitem = glyphDelegate.createObject(field)
+                if (!gitem) continue
+                gslot = { item: gitem, x: -9999, y: -9999, h: -1, z: -1, a: -1, c: "", lk: "", tn: "", t: "", v: false }
+              }
+              cellGlyph[i] = gslot
+              shown++
+            }
+            var g = gslot.item
+            var txt = cell.trailGlyphs || cell.glyph || ""
+            var glen = Math.max(1, txt.length)
+            var gh = glen * glyphSize
+            var gx = Math.round(cell.x)
+            var gy = Math.round(cell.y + cell.h - gh)
+            if (gslot.x !== gx) { gslot.x = gx; g.x = gx }
+            if (gslot.y !== gy) { gslot.y = gy; g.y = gy }
+            if (gslot.h !== gh) { gslot.h = gh; g.height = gh }
+            if (gslot.z !== cz) { gslot.z = cz; g.z = cz }
+            var ga = Math.round(cell.alpha * 20) / 20
+            if (gslot.a !== ga) { gslot.a = ga; g.opacity = ga }
+            if (gslot.t !== txt) { gslot.t = txt; g.text = txt }
+            if (gslot.lk !== cell.look || gslot.tn !== cell.tint) {
+              var gc = root.baseColorFor("accent", cell.tint, cell.look, themeFg, themeAccent)
+              gslot.lk = cell.look
+              gslot.tn = cell.tint
+              if (gslot.c !== gc) { gslot.c = gc; g.color = gc }
+            }
+            if (!gslot.v) { gslot.v = true; g.visible = true }
+          }
+        }
+        panel.shownCount = shown
+      }
+
+      Timer {
+        id: animTimer
+        interval: 33
+        repeat: true
         running: panel.sim !== null && panel.visible && !panel.underFullscreen && (root.raining || panel.draining)
+        onRunningChanged: if (running) panel.lastTickMs = Date.now()
         onTriggered: {
-          var dt = frameTime
-          if (!(dt > 0) || dt > 0.05) dt = 1 / 60
+          var now = Date.now()
+          var dt = panel.lastTickMs > 0 ? (now - panel.lastTickMs) / 1000 : (1 / 30)
+          panel.lastTickMs = now
+          if (!(dt > 0) || dt > 0.06) dt = 1 / 30
           panel.sim.tiltX = root.tiltX
           RainModel.step(panel.sim, dt)
-          if (panel.live !== panel.sim.live) panel.live = panel.sim.live
-          panel.liveN = panel.sim.live.length
-          panel.flashAlpha = panel.sim.flashAlpha || 0
-          panel.draining = RainModel.hasLive(panel.sim)
-          panel.frame++
+          var nextFlash = panel.sim.flashAlpha || 0
+          if (nextFlash !== panel.flashAlpha) panel.flashAlpha = nextFlash
+          var nextDraining = RainModel.hasLive(panel.sim)
+          if (nextDraining !== panel.draining) panel.draining = nextDraining
+          panel.syncField()
         }
       }
 
@@ -546,46 +670,32 @@ Item {
         anchors.fill: parent
         z: -1
         visible: panel.flashAlpha > 0.005
-        color: root.fillFor("accent", panel.flashAlpha, "", root.look === "candy" ? "theme" : root.look)
+        opacity: panel.flashAlpha
+        color: root.baseColorFor("accent", "", root.look === "candy" ? "theme" : root.look, root.themeFg, root.themeAccent)
       }
 
-      Repeater {
-        model: Math.min(panel.liveN, panel.liveCap)
+      Item {
+        id: field
+        anchors.fill: parent
+      }
 
-        Item {
-          required property int index
-          readonly property var cell: {
-            panel.frame
-            return index < panel.liveN ? panel.live[index] : null
-          }
-          readonly property bool glyphDrop: !!(cell && RainModel.usesGlyphs(cell.look, cell.script, cell.precip) && cell.kind === "drop")
-          readonly property int glyphSize: 11
-          readonly property int glyphLen: cell && cell.trailGlyphs ? cell.trailGlyphs.length : (cell && cell.glyph ? 1 : 0)
-          visible: panel.frame >= 0 && !!(cell && cell.alive && cell.alpha > 0.02)
-          x: panel.frame >= 0 && cell ? cell.x : 0
-          y: panel.frame >= 0 && cell ? (glyphDrop ? cell.y + cell.h - Math.max(1, glyphLen) * glyphSize : cell.y) : 0
-          z: cell && cell.kind === "drop" ? (cell.layer || 0) : 3
-          width: panel.frame >= 0 && cell ? (glyphDrop ? glyphSize : cell.w) : 0
-          height: panel.frame >= 0 && cell ? (glyphDrop ? Math.max(1, glyphLen) * glyphSize : cell.h) : 0
+      Component {
+        id: rectDelegate
+        Rectangle {
+          visible: false
+          antialiasing: false
+        }
+      }
 
-          Rectangle {
-            anchors.fill: parent
-            visible: !glyphDrop
-            color: panel.frame >= 0 && cell ? root.fillFor(cell.role, cell.alpha, cell.tint, cell.look) : "transparent"
-            antialiasing: false
-          }
-
-          Text {
-            visible: glyphDrop
-            width: glyphSize
-            height: parent.height
-            text: panel.frame >= 0 && cell && cell.trailGlyphs ? cell.trailGlyphs : (cell && cell.glyph ? cell.glyph : "")
-            color: panel.frame >= 0 && cell ? root.fillFor("accent", cell.alpha, cell.tint, cell.look) : "transparent"
-            font.family: Style.font.family
-            font.pixelSize: glyphSize
-            wrapMode: Text.WrapAnywhere
-            textFormat: Text.PlainText
-          }
+      Component {
+        id: glyphDelegate
+        Text {
+          visible: false
+          width: panel.glyphSize
+          font.family: Style.font.family
+          font.pixelSize: panel.glyphSize
+          wrapMode: Text.WrapAnywhere
+          textFormat: Text.PlainText
         }
       }
     }
