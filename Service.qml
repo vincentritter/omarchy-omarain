@@ -459,7 +459,7 @@ Item {
       readonly property bool underFullscreen: root.fullscreenOn(modelData)
 
       screen: modelData
-      visible: !remapGuard.remapping && !panel.underFullscreen
+      visible: !panel.underFullscreen
       color: "transparent"
       updatesEnabled: true
       anchors { top: true; bottom: true; left: true; right: true }
@@ -469,11 +469,6 @@ Item {
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
       exclusionMode: ExclusionMode.Ignore
       mask: Region {}
-
-      ScreenMoveRemap {
-        id: remapGuard
-        window: panel
-      }
 
       Connections {
         target: panel.screen
