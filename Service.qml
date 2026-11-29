@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "RainModel.js" as RainModel
 
@@ -77,7 +78,7 @@ Item {
       return Util.alpha(tint, alpha)
     var hex = RainModel.paletteHex(useLook, role)
     if (hex) return Util.alpha(hex, alpha)
-    var base = role === "accent" ? Color.accent : Color.foreground
+    var base = role === "accent" ? Commons.Color.accent : Commons.Color.foreground
     return Util.alpha(base, alpha)
   }
 
