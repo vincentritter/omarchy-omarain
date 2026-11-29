@@ -17,7 +17,7 @@ class FetchRequestTest(unittest.TestCase):
         io = load_helper()
         req = io.fetch_request("https://get.geojs.io/v1/ip/geo.json")
         headers = {key.lower(): value for key, value in req.header_items()}
-        self.assertEqual(headers.get("user-agent"), "Omarain/1.0")
+        self.assertEqual(headers.get("user-agent"), "Omarain/1.2")
 
 
 if __name__ == "__main__":

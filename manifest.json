@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "id": "vincentritter.omarain",
   "name": "Omarain",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Vincent Ritter",
   "license": "MIT",
   "homepage": "https://github.com/vincentritter/omarchy-omarain",
-  "description": "Sparse pixel rain over the wallpaper, with intensity and weather-tinted auto",
+  "description": "Sparse pixel rain and snow over the wallpaper, with intensity and weather-tinted auto",
   "kinds": [
     "service",
     "bar-widget"
@@ -17,7 +17,7 @@
   },
   "barWidget": {
     "displayName": "Omarain",
-    "description": "Pixel rain intensity over the wallpaper",
+    "description": "Pixel rain and snow over the wallpaper",
     "category": "Desktop",
     "allowMultiple": false,
     "defaultSection": "right"

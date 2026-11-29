@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 MAX_BYTES = 65536
 MAX_TILT = 256
-USER_AGENT = "Omarain/1.0"
+USER_AGENT = "Omarain/1.2"
 _COMPONENT = re.compile(r"[A-Za-z0-9._-]+")
 ALLOWED_FETCH = {
     "api.open-meteo.com",
