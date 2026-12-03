@@ -384,6 +384,14 @@ Item {
   }
 
   Timer {
+    id: forecastTimeout
+    interval: 15000
+    running: forecastProc.running
+    repeat: false
+    onTriggered: forecastProc.running = false
+  }
+
+  Timer {
     id: weatherTimer
     interval: 15 * 60 * 1000
     running: root.weatherNeeded

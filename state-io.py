@@ -1,17 +1,24 @@
 #!/usr/bin/python3 -I
+import contextlib
+import http.client
 import json
 import os
 import pwd
 import re
 import select
+import signal
 import ssl
 import stat
 import sys
+import threading
+import time
 import urllib.request
 from urllib.parse import urlparse
 
 MAX_BYTES = 65536
 MAX_TILT = 256
+FETCH_SOCKET_TIMEOUT = 8.0
+FETCH_DEADLINE = 12.0
 USER_AGENT = "Omarain/1.2"
 _COMPONENT = re.compile(r"[A-Za-z0-9._-]+")
 ALLOWED_FETCH = {
@@ -151,18 +158,77 @@ def fetch_request(url):
     return req
 
 
-def fetch(url):
-    req = fetch_request(url)
-    ctx = ssl.create_default_context()
-    opener = urllib.request.build_opener(
-        SameHostRedirect,
-        urllib.request.ProxyHandler({}),
-        urllib.request.HTTPSHandler(context=ctx),
-    )
-    with opener.open(req, timeout=8) as resp:
-        data = resp.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
+def _deadline_exceeded(_signum, _frame):
+    raise TimeoutError("request deadline exceeded")
+
+
+@contextlib.contextmanager
+def _request_deadline(seconds):
+    if seconds <= 0:
+        raise TimeoutError("request deadline exceeded")
+    if not hasattr(signal, "setitimer") or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous_handler = signal.getsignal(signal.SIGALRM)
+    previous_timer = signal.getitimer(signal.ITIMER_REAL)
+    signal.signal(signal.SIGALRM, _deadline_exceeded)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        try:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        finally:
+            signal.signal(signal.SIGALRM, previous_handler)
+            if previous_timer[0] > 0:
+                signal.setitimer(signal.ITIMER_REAL, *previous_timer)
+
+
+def _response_socket(resp):
+    fp = getattr(resp, "fp", None)
+    raw = getattr(fp, "raw", fp)
+    return getattr(raw, "_sock", None)
+
+
+def read_response_bounded(resp, deadline, max_bytes=MAX_BYTES):
+    sock = _response_socket(resp)
+    read_chunk = getattr(resp, "read1", None) or resp.read
+    chunks = []
+    total = 0
+    while total <= max_bytes:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("request deadline exceeded")
+        if sock is not None:
+            try:
+                sock.settimeout(min(FETCH_SOCKET_TIMEOUT, remaining))
+            except OSError:
+                pass
+        chunk = read_chunk(min(4096, max_bytes + 1 - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    if total > max_bytes:
         raise PermissionError("response too large")
+    return b"".join(chunks)
+
+
+def fetch(url, timeout=FETCH_DEADLINE, opener=None):
+    req = fetch_request(url)
+    if timeout <= 0:
+        raise TimeoutError("request deadline exceeded")
+    if opener is None:
+        ctx = ssl.create_default_context()
+        opener = urllib.request.build_opener(
+            SameHostRedirect,
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=ctx),
+        )
+    deadline = time.monotonic() + timeout
+    with _request_deadline(timeout):
+        with opener.open(req, timeout=min(FETCH_SOCKET_TIMEOUT, timeout)) as resp:
+            data = read_response_bounded(resp, deadline, MAX_BYTES)
     json.loads(data.decode("utf-8", "strict"))
     return data
 
@@ -290,5 +356,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (PermissionError, ValueError, json.JSONDecodeError, OSError, ssl.SSLError):
+    except (PermissionError, ValueError, json.JSONDecodeError, OSError, ssl.SSLError, http.client.HTTPException):
         sys.exit(1)
