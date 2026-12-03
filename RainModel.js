@@ -810,6 +810,10 @@ function followWeatherActive(mode, resumeMode) {
   return false
 }
 
+function shouldFetchWeather(mode, modeLoaded) {
+  return modeLoaded === true && normalizeMode(mode) === "auto"
+}
+
 function applyFollowWeather(state, follow) {
   var mode = normalizeMode(state && state.mode)
   var intensity = normalizeIntensity(state && state.intensity)
@@ -1622,6 +1626,7 @@ if (typeof module !== "undefined") {
     intensityIndex: intensityIndex,
     intensityFromIndex: intensityFromIndex,
     followWeatherActive: followWeatherActive,
+    shouldFetchWeather: shouldFetchWeather,
     applyFollowWeather: applyFollowWeather,
     applyIntensityChoice: applyIntensityChoice,
     panelSections: panelSections,

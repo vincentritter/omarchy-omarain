@@ -1059,3 +1059,16 @@ test("fullscreen check only matches a real fullscreen window covering the monito
   assert.equal(RainModel.fullscreenOn(special, 1, false, "special:magic", screen), true)
   assert.equal(RainModel.fullscreenOn(covered, 1, true, "special:magic", screen), false)
 })
+
+test("weather fetches only run once mode is loaded and Follow weather is active", () => {
+  assert.equal(RainModel.shouldFetchWeather("auto"), false)
+  assert.equal(RainModel.shouldFetchWeather("auto", null), false)
+  assert.equal(RainModel.shouldFetchWeather("auto", false), false)
+  assert.equal(RainModel.shouldFetchWeather("auto", true), true)
+  assert.equal(RainModel.shouldFetchWeather("AUTO", true), true)
+  assert.equal(RainModel.shouldFetchWeather("off", true), false)
+  assert.equal(RainModel.shouldFetchWeather("light", true), false)
+  assert.equal(RainModel.shouldFetchWeather("steady", true), false)
+  assert.equal(RainModel.shouldFetchWeather("heavy", true), false)
+  assert.equal(RainModel.shouldFetchWeather("torrential", true), false)
+})

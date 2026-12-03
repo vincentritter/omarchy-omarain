@@ -40,6 +40,17 @@ Item {
   property var location: ({ name: "", latitude: null, longitude: null })
   property bool modeLoaded: false
   property bool pendingWeatherRefresh: false
+  readonly property bool weatherNeeded: RainModel.shouldFetchWeather(root.mode, root.modeLoaded)
+  onWeatherNeededChanged: {
+    if (weatherNeeded) {
+      weatherRead.running = false
+      weatherRead.running = true
+    } else {
+      root.pendingWeatherRefresh = false
+      weatherRead.running = false
+      forecastProc.running = false
+    }
+  }
   readonly property bool raining: {
     if (root.mode === "off") return false
     if (root.mode !== "auto") return true
@@ -228,6 +239,7 @@ Item {
   }
 
   function applyWeather(raw) {
+    if (!root.weatherNeeded) return
     var detected = RainModel.locationFromLocatePayload(raw)
     if (detected && (root.location.latitude == null || root.location.longitude == null)) {
       root.location = {
@@ -261,6 +273,7 @@ Item {
   }
 
   function refreshWeather() {
+    if (!root.weatherNeeded) return
     if (forecastProc.running) {
       root.pendingWeatherRefresh = true
       return
@@ -303,9 +316,10 @@ Item {
     path: root.weatherPath
     preload: false
     blockAllReads: true
-    watchChanges: true
+    watchChanges: root.weatherNeeded
     printErrors: false
     onFileChanged: {
+      if (!root.weatherNeeded) return
       weatherRead.running = false
       weatherRead.running = true
     }
@@ -342,12 +356,13 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (!root.weatherNeeded) return
         root.location = RainModel.parseLocationFile(String(text || ""))
         root.refreshWeather()
       }
     }
     onExited: function(code) {
-      if (code === 0) return
+      if (code === 0 || !root.weatherNeeded) return
       root.location = RainModel.parseLocationFile("")
       root.refreshWeather()
     }
@@ -363,22 +378,25 @@ Item {
     onExited: function() {
       if (!root.pendingWeatherRefresh) return
       root.pendingWeatherRefresh = false
+      if (!root.weatherNeeded) return
       root.refreshWeather()
     }
   }
 
   Timer {
+    id: weatherTimer
     interval: 15 * 60 * 1000
-    running: true
+    running: root.weatherNeeded
     repeat: true
     onTriggered: root.refreshWeather()
   }
 
   Timer {
+    id: weatherRetryTimer
     interval: 4000
-    running: true
+    running: root.weatherNeeded && root.weatherCode == null
     repeat: false
-    onTriggered: if (root.weatherCode == null) root.refreshWeather()
+    onTriggered: if (root.weatherCode == null && !weatherRead.running) root.refreshWeather()
   }
 
   Process {
@@ -442,7 +460,6 @@ Item {
 
   Component.onCompleted: {
     stateRead.running = true
-    weatherRead.running = true
     hyprRefresh.restart()
   }
 
