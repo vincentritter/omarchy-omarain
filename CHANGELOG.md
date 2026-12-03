@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.1 — 2026-12-03
+
+### Fixed
+
+- Stopped requesting weather location or forecasts at startup, on timers, or on file changes when Follow weather is off or Omarain is paused, and cancelled in-flight weather fetches when Follow weather is turned off.
+- Enforced a whole-request deadline on weather fetches in `state-io.py` alongside the socket inactivity timeout and response size limit, plus a 15-second process watchdog in `Service.qml`, so slow or trickling responses cannot occupy the forecast slot.
+
+Thanks to [@HANCORE-linux](https://github.com/HANCORE-linux) for catching both during marketplace verification review.
+
 ## 1.2.0 — 2026-11-29
 
 ### Added
