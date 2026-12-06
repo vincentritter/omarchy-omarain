@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.3 — 2026-12-06
+
+### Fixed
+
+- Added an explicit `weatherConsent` marker in `omarain.json` so upgrades from legacy releases that auto-saved `"mode": "auto"` or `"resumeMode": "auto"` downgrade to manual rain and require a fresh opt-in before starting Open-Meteo or GeoJS requests.
+
+Thanks to [@HANCORE-linux](https://github.com/HANCORE-linux) for catching the upgrade path during marketplace verification review.
+
 ## 1.2.2 — 2026-12-06
 
 ### Fixed
