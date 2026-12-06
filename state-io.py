@@ -135,7 +135,9 @@ class SameHostRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         old = urlparse(req.full_url)
         new = urlparse(newurl)
-        if new.scheme != "https" or (new.hostname or "").lower() != (old.hostname or "").lower():
+        if new.scheme != "https" or new.username is not None or new.password is not None or "@" in (new.netloc or ""):
+            return None
+        if (new.hostname or "").lower() != (old.hostname or "").lower():
             return None
         if new.port not in (None, 443):
             return None
@@ -146,7 +148,7 @@ class SameHostRedirect(urllib.request.HTTPRedirectHandler):
 
 def fetch_request(url):
     parsed = urlparse(url)
-    if parsed.scheme != "https" or parsed.username or parsed.password:
+    if parsed.scheme != "https" or parsed.username is not None or parsed.password is not None or "@" in (parsed.netloc or ""):
         raise PermissionError("refusing url")
     host = (parsed.hostname or "").lower()
     if host not in ALLOWED_FETCH:
@@ -312,7 +314,10 @@ def main():
     if op == "read":
         if len(sys.argv) < 3 or not FILE_NAME.fullmatch(sys.argv[2]):
             sys.exit(2)
-        dirfd = open_dir_chain([".local", "state", "omarchy"], tighten_leaf=False)
+        try:
+            dirfd = open_dir_chain([".local", "state", "omarchy"], tighten_leaf=False, create=False)
+        except FileNotFoundError:
+            return
         try:
             raw = read_bounded(dirfd, sys.argv[2], require_private=False)
             sys.stdout.write(raw.decode("utf-8", "strict") if raw else "")

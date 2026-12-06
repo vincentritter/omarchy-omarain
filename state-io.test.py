@@ -1,11 +1,15 @@
 #!/usr/bin/python3
 import http.client
 import importlib.util
+import io
 import socket
+import sys
+import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 def load_helper():
@@ -136,6 +140,55 @@ class FetchRequestTest(unittest.TestCase):
         resp = FakeResponse([b"a" * 32, b"b" * 33])
         with self.assertRaises(PermissionError):
             helper.read_response_bounded(resp, time.monotonic() + 1.0, max_bytes=64)
+
+    def test_same_host_redirect_rejects_userinfo_and_cross_host(self):
+        helper = load_helper()
+        handler = helper.SameHostRedirect()
+        req = helper.fetch_request("https://api.open-meteo.com/v1/forecast")
+        self.assertIsNotNone(
+            handler.redirect_request(
+                req, None, 302, "Found", {}, "https://api.open-meteo.com/v1/forecast?x=1"
+            )
+        )
+        self.assertIsNone(
+            handler.redirect_request(
+                req, None, 302, "Found", {}, "https://user:pass@api.open-meteo.com/v1/forecast"
+            )
+        )
+        self.assertIsNone(
+            handler.redirect_request(
+                req, None, 302, "Found", {}, "https://@api.open-meteo.com/v1/forecast"
+            )
+        )
+        self.assertIsNone(
+            handler.redirect_request(
+                req, None, 302, "Found", {}, "https://evil.example/v1/forecast"
+            )
+        )
+        self.assertIsNone(
+            handler.redirect_request(
+                req, None, 302, "Found", {}, "http://api.open-meteo.com/v1/forecast"
+            )
+        )
+        self.assertIsNone(
+            handler.redirect_request(
+                req, None, 302, "Found", {}, "https://api.open-meteo.com:8443/v1/forecast"
+            )
+        )
+        with self.assertRaises(PermissionError):
+            helper.fetch_request("https://@api.open-meteo.com/v1/forecast")
+
+    def test_read_does_not_create_missing_state_directory(self):
+        helper = load_helper()
+        with tempfile.TemporaryDirectory() as home:
+            fake_pw = mock.Mock(pw_dir=home)
+            stdout = io.StringIO()
+            with mock.patch.object(helper.pwd, "getpwuid", return_value=fake_pw), \
+                 mock.patch.object(sys, "argv", ["state-io.py", "read", "omarain.json"]), \
+                 mock.patch.object(sys, "stdout", stdout):
+                helper.main()
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertFalse((Path(home) / ".local").exists())
 
 
 if __name__ == "__main__":
