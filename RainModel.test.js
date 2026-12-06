@@ -192,12 +192,14 @@ test("resize keeps the drop field matched to the new width", () => {
   assert.equal(ofKind(state, "drop").length, state.dropTarget)
 })
 
-test("unknown modes fall back to auto", () => {
+test("unknown modes fall back to steady", () => {
   assert.equal(RainModel.normalizeMode("auto"), "auto")
   assert.equal(RainModel.normalizeMode("heavy"), "heavy")
   assert.equal(RainModel.normalizeMode("torrential"), "torrential")
-  assert.equal(RainModel.normalizeMode(""), "auto")
-  assert.equal(RainModel.normalizeMode("nope"), "auto")
+  assert.equal(RainModel.normalizeMode(""), "steady")
+  assert.equal(RainModel.normalizeMode(null), "steady")
+  assert.equal(RainModel.normalizeMode(undefined), "steady")
+  assert.equal(RainModel.normalizeMode("nope"), "steady")
 })
 
 test("fixed modes keep a constant intensity", () => {
@@ -477,26 +479,63 @@ test("weather location file yields coordinates when present", () => {
   assert.equal(loc.longitude, 19.94)
   const empty = RainModel.parseLocationFile("")
   assert.equal(empty.latitude, null)
+  const invalid = RainModel.parseLocationFile(JSON.stringify({
+    name: "Nowhere",
+    latitude: "Infinity",
+    longitude: 19.94
+  }))
+  assert.equal(invalid.name, "Nowhere")
+  assert.equal(invalid.latitude, null)
+  assert.equal(invalid.longitude, null)
+  const outOfRange = RainModel.parseLocationFile(JSON.stringify({
+    name: "Mars",
+    latitude: 95,
+    longitude: -200
+  }))
+  assert.equal(outOfRange.latitude, null)
+  assert.equal(outOfRange.longitude, null)
+  assert.equal(RainModel.locationFromLocatePayload(JSON.stringify({
+    city: "Bad",
+    latitude: "Infinity",
+    longitude: "20"
+  })), null)
+  assert.equal(RainModel.locationFromLocatePayload(JSON.stringify({
+    city: "Bad",
+    latitude: 91,
+    longitude: 20
+  })), null)
 })
 
 test("mode file stores a known mode", () => {
   assert.equal(RainModel.parseModeFile('{"mode":"light"}'), "light")
-  assert.equal(RainModel.parseModeFile(""), "auto")
+  assert.equal(RainModel.parseModeFile(""), "steady")
+  assert.equal(RainModel.parseModeFile("{bad json"), "steady")
+  assert.equal(RainModel.parseModeFile("{}"), "steady")
+  assert.equal(RainModel.parseModeFile('{"mode":"bogus"}'), "steady")
   assert.equal(RainModel.parseStateFile('{"mode":"auto","weatherCode":61}').weatherCode, 61)
+  assert.equal(RainModel.parseStateFile('{"mode":"auto","weatherCode":61}').mode, "auto")
   assert.equal(RainModel.parseStateFile("").weatherCode, null)
   assert.equal(RainModel.parseStateFile("").speed, "calm")
   assert.equal(RainModel.parseStateFile("").look, "theme")
   assert.equal(RainModel.parseStateFile('{"mode":"auto","speed":"hyper"}').speed, "hyper")
   assert.equal(RainModel.parseStateFile('{"look":"matrix"}').look, "matrix")
   assert.equal(RainModel.parseStateFile('{"look":"matrix"}').script, "glyphs")
+  assert.equal(RainModel.parseStateFile('{"look":"matrix"}').mode, "steady")
   assert.equal(RainModel.parseStateFile("").script, "pixels")
   assert.equal(RainModel.parseStateFile('{"script":"glyphs"}').script, "glyphs")
   assert.equal(RainModel.parseStateFile('{"mode":"off","resumeMode":"heavy"}').resumeMode, "heavy")
-  assert.equal(RainModel.parseStateFile("").resumeMode, "auto")
+  assert.equal(RainModel.parseStateFile('{"mode":"off"}').resumeMode, "steady")
+  assert.equal(RainModel.parseStateFile('{"mode":"off","intensity":"heavy"}').resumeMode, "heavy")
+  assert.equal(RainModel.parseStateFile('{"mode":"off","resumeMode":"off","intensity":"heavy"}').resumeMode, "heavy")
+  assert.equal(RainModel.parseStateFile('{"mode":"off","resumeMode":"bogus"}').resumeMode, "steady")
+  assert.equal(RainModel.parseStateFile("").resumeMode, "steady")
   assert.equal(
     RainModel.stateFileBody("heavy", 80, "calm", "theme", "pixels", "heavy"),
     '{\n  "mode": "heavy",\n  "weatherCode": 80,\n  "speed": "calm",\n  "look": "theme",\n  "script": "pixels",\n  "resumeMode": "heavy",\n  "intensity": "heavy",\n  "precip": "rain"\n}\n'
   )
+  assert.equal(RainModel.parseStateFile(RainModel.stateFileBody("off", null, "calm", "theme", "pixels", "off", "heavy", "rain")).resumeMode, "heavy")
+  assert.equal(RainModel.parseStateFile(RainModel.modeFileBody("off")).resumeMode, "steady")
+  assert.equal(RainModel.parseStateFile(RainModel.modeFileBody("")).mode, "steady")
 })
 
 test("right-click toggles off and restores the last intensity", () => {
@@ -506,8 +545,14 @@ test("right-click toggles off and restores the last intensity", () => {
   const on = RainModel.toggleOnOff("off", "torrential")
   assert.equal(on.mode, "torrential")
   assert.equal(on.resumeMode, "torrential")
+  const onAuto = RainModel.toggleOnOff("off", "auto")
+  assert.equal(onAuto.mode, "auto")
+  assert.equal(onAuto.resumeMode, "auto")
   const fromOffDefault = RainModel.toggleOnOff("off", "off")
-  assert.equal(fromOffDefault.mode, "auto")
+  assert.equal(fromOffDefault.mode, "steady")
+  assert.equal(fromOffDefault.resumeMode, "steady")
+  const fromOffInvalid = RainModel.toggleOnOff("off", "")
+  assert.equal(fromOffInvalid.mode, "steady")
 })
 
 test("mergeState keeps an existing weather code when a mode write omits it", () => {
@@ -656,7 +701,8 @@ test("about links only open Vincent's site and this repo", () => {
 
 test("state files larger than the cap are ignored", () => {
   const parsed = RainModel.parseStateFile('{"mode":"heavy","pad":"' + "x".repeat(70000) + '"}')
-  assert.equal(parsed.mode, "auto")
+  assert.equal(parsed.mode, "steady")
+  assert.equal(parsed.resumeMode, "steady")
 })
 
 test("matrix look keeps glyphs on the extra panel section for rain", () => {
@@ -877,6 +923,11 @@ test("forecast URL prefers Open-Meteo when coordinates exist", () => {
   assert.ok(coords.indexOf("hourly=weather_code,precipitation") !== -1)
   assert.equal(RainModel.forecastUrl({ name: "Krakow" }), "")
   assert.equal(RainModel.forecastUrl({}), "")
+  assert.equal(RainModel.forecastUrl({ latitude: "", longitude: "" }), "")
+  assert.equal(RainModel.forecastUrl({ latitude: false, longitude: 20 }), "")
+  assert.equal(RainModel.forecastUrl({ latitude: 95, longitude: 20 }), "")
+  assert.equal(RainModel.forecastUrl({ latitude: 50, longitude: 185 }), "")
+  assert.equal(RainModel.forecastUrl({ latitude: Infinity, longitude: 20 }), "")
 })
 
 test("locate URL geocodes a name and otherwise uses IP geo", () => {
@@ -1066,9 +1117,37 @@ test("weather fetches only run once mode is loaded and Follow weather is active"
   assert.equal(RainModel.shouldFetchWeather("auto", false), false)
   assert.equal(RainModel.shouldFetchWeather("auto", true), true)
   assert.equal(RainModel.shouldFetchWeather("AUTO", true), true)
+  assert.equal(RainModel.shouldFetchWeather("", true), false)
+  assert.equal(RainModel.shouldFetchWeather(null, true), false)
+  assert.equal(RainModel.shouldFetchWeather(undefined, true), false)
+  assert.equal(RainModel.shouldFetchWeather("nope", true), false)
   assert.equal(RainModel.shouldFetchWeather("off", true), false)
   assert.equal(RainModel.shouldFetchWeather("light", true), false)
   assert.equal(RainModel.shouldFetchWeather("steady", true), false)
   assert.equal(RainModel.shouldFetchWeather("heavy", true), false)
   assert.equal(RainModel.shouldFetchWeather("torrential", true), false)
+})
+
+test("missing or invalid state never triggers Follow weather without an explicit selection", () => {
+  const missing = RainModel.parseStateFile("")
+  const corrupt = RainModel.parseStateFile("{not-json")
+  const emptyObj = RainModel.parseStateFile("{}")
+  const resumeOnly = RainModel.parseStateFile('{"resumeMode":"auto"}')
+  const invalidMode = RainModel.parseStateFile('{"mode":"unknown","resumeMode":"unknown"}')
+  const merged = RainModel.mergeState("", null, null, "natural", "frost")
+  const sim = RainModel.createState(800, 600, { seed: 1 })
+  ;[missing, corrupt, emptyObj, resumeOnly, invalidMode, merged].forEach(function (state) {
+    assert.equal(state.mode, "steady")
+    assert.equal(state.resumeMode, "steady")
+    assert.equal(RainModel.shouldFetchWeather(state.mode, true), false)
+    assert.equal(RainModel.followWeatherActive(state.mode, state.resumeMode), false)
+  })
+  assert.equal(sim.mode, "steady")
+  assert.equal(RainModel.followWeatherActive("", ""), false)
+  assert.equal(RainModel.followWeatherActive("off", ""), false)
+  assert.equal(RainModel.followWeatherActive("off", "bogus"), false)
+  const explicit = RainModel.parseStateFile('{"mode":"auto"}')
+  assert.equal(explicit.mode, "auto")
+  assert.equal(RainModel.shouldFetchWeather(explicit.mode, true), true)
+  assert.equal(RainModel.followWeatherActive(explicit.mode, explicit.resumeMode), true)
 })

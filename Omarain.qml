@@ -41,11 +41,11 @@ Panel {
   readonly property string siteUrl: "https://vincentritter.com?ts=omarain"
   property bool helpOpen: false
   property bool pendingHelpOpen: false
-  property string mode: "auto"
+  property string mode: "steady"
   property string speed: "calm"
   property string look: "theme"
   property string script: "pixels"
-  property string resumeMode: "auto"
+  property string resumeMode: "steady"
   property string intensity: "steady"
   property string precip: "rain"
   property var weatherCode: null
@@ -317,12 +317,34 @@ Panel {
     }
   }
 
+  function startStateRead() {
+    if (stateRead.running) {
+      stateRead.stale = true
+      return
+    }
+    stateRead.stale = false
+    stateRead.running = true
+  }
+
   Process {
     id: stateRead
+    property bool stale: false
     command: root.helperCmd(["read", "omarain.json"])
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.applyStateText(String(text || ""))
+      onStreamFinished: {
+        if (!stateRead.stale) root.applyStateText(String(text || ""))
+      }
+    }
+    onExited: function(code, status) {
+      if (stateRead.stale) {
+        stateRead.stale = false
+        Qt.callLater(root.startStateRead)
+        return
+      }
+      if (code !== 0 || status !== 0) {
+        root.applyStateText("")
+      }
     }
   }
 
@@ -333,10 +355,7 @@ Panel {
     blockAllReads: true
     watchChanges: true
     printErrors: false
-    onFileChanged: {
-      stateRead.running = false
-      stateRead.running = true
-    }
+    onFileChanged: root.startStateRead()
   }
 
   function applyStateText(raw) {
@@ -396,8 +415,7 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       applyServiceState()
-      stateRead.running = false
-      stateRead.running = true
+      root.startStateRead()
       precipIndex = selectedPrecipIndex()
       speedIndex = selectedSpeedIndex()
       lookIndex = selectedLookIndex()
@@ -443,7 +461,7 @@ Panel {
 
   Component.onCompleted: {
     applyServiceState()
-    stateRead.running = true
+    root.startStateRead()
   }
 
   BarIconButton {
@@ -591,7 +609,7 @@ Panel {
           Toggle {
             width: parent.width
             label: "Follow weather"
-            description: "Match rain or snow at the weather widget's location."
+            description: "Fetch Open-Meteo at the weather widget's location, or by IP if unset."
             checked: root.followWeather
             hasCursor: root.cursorActive && root.focusSection === "weather"
             foreground: root.foreground

@@ -277,7 +277,7 @@ function normalizeMode(value) {
   var mode = String(value || "").replace(/^\s+|\s+$/g, "").toLowerCase()
   if (mode === "off" || mode === "light" || mode === "steady" || mode === "heavy" || mode === "torrential" || mode === "auto")
     return mode
-  return "auto"
+  return "steady"
 }
 
 function weatherTint(code) {
@@ -508,10 +508,14 @@ function autoWeatherFromPayload(raw) {
   )
 }
 
+function validCoords(lat, lon) {
+  return isFinite(lat) && isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+}
+
 function coordsFrom(latitude, longitude, name) {
   var lat = parseFloat(latitude)
   var lon = parseFloat(longitude)
-  if (isNaN(lat) || isNaN(lon)) return null
+  if (!validCoords(lat, lon)) return null
   return {
     name: typeof name === "string" ? name.replace(/^\s+|\s+$/g, "") : "",
     latitude: lat,
@@ -560,7 +564,7 @@ function parseLocationFile(raw) {
     if (!data) return unset
     var latitude = parseFloat(data.latitude)
     var longitude = parseFloat(data.longitude)
-    var hasCoordinates = !isNaN(latitude) && !isNaN(longitude)
+    var hasCoordinates = validCoords(latitude, longitude)
     return {
       name: typeof data.name === "string" ? data.name.replace(/^\s+|\s+$/g, "") : "",
       latitude: hasCoordinates ? latitude : null,
@@ -615,12 +619,12 @@ function boundedJson(raw, maxBytes) {
 
 function parseStateFile(raw) {
   var out = {
-    mode: "auto",
+    mode: "steady",
     weatherCode: null,
     speed: "calm",
     look: "theme",
     script: "pixels",
-    resumeMode: "auto",
+    resumeMode: "steady",
     intensity: "steady",
     precip: "rain"
   }
@@ -640,10 +644,12 @@ function parseStateFile(raw) {
       var code = Number(data.weatherCode)
       if (isFinite(code)) out.weatherCode = code
     }
-    var resume = normalizeMode(data.resumeMode)
-    out.resumeMode = resume === "off" ? "auto" : resume
-    if (out.mode !== "off") out.resumeMode = out.mode
     out.intensity = normalizeIntensity(data.intensity)
+    var resume = data.resumeMode == null || data.resumeMode === ""
+      ? out.intensity
+      : normalizeMode(data.resumeMode)
+    out.resumeMode = resume === "off" ? out.intensity : resume
+    if (out.mode !== "off") out.resumeMode = out.mode
     if (isManualIntensity(out.mode)) out.intensity = out.mode
     else if ((data.intensity == null || data.intensity === "") && out.mode === "off" && isManualIntensity(out.resumeMode))
       out.intensity = out.resumeMode
@@ -659,11 +665,13 @@ function parseModeFile(raw) {
 
 function stateFileBody(mode, weatherCode, speed, look, script, resumeMode, intensity, precip) {
   var nextMode = normalizeMode(mode)
-  var resume = normalizeMode(resumeMode)
-  if (resume === "off") resume = "auto"
-  if (nextMode !== "off") resume = nextMode
   var nextIntensity = normalizeIntensity(intensity)
   if (isManualIntensity(nextMode)) nextIntensity = nextMode
+  var resume = resumeMode === undefined || resumeMode === null || resumeMode === ""
+    ? nextIntensity
+    : normalizeMode(resumeMode)
+  if (resume === "off") resume = nextIntensity
+  if (nextMode !== "off") resume = nextMode
   var body = "{\n  \"mode\": \"" + nextMode + "\""
   if (weatherCode != null && isFinite(Number(weatherCode)))
     body += ",\n  \"weatherCode\": " + Number(weatherCode)
@@ -698,9 +706,9 @@ function mergeState(raw, mode, weatherCode, speed, look, script, resumeMode, int
   var nextPrecip = precip === undefined || precip === null || precip === ""
     ? current.precip
     : normalizePrecip(precip)
-  if (nextResume === "off") nextResume = "auto"
-  if (nextMode !== "off") nextResume = nextMode
   if (isManualIntensity(nextMode)) nextIntensity = nextMode
+  if (nextResume === "off") nextResume = nextIntensity
+  if (nextMode !== "off") nextResume = nextMode
   return {
     mode: nextMode,
     weatherCode: nextCode,
@@ -716,7 +724,7 @@ function mergeState(raw, mode, weatherCode, speed, look, script, resumeMode, int
 function toggleOnOff(mode, resumeMode) {
   mode = normalizeMode(mode)
   var resume = normalizeMode(resumeMode)
-  if (resume === "off") resume = "auto"
+  if (resume === "off") resume = "steady"
   if (mode === "off") return { mode: resume, resumeMode: resume }
   return { mode: "off", resumeMode: mode }
 }
@@ -724,7 +732,7 @@ function toggleOnOff(mode, resumeMode) {
 function cycleMode(mode) {
   var modes = ["off", "light", "steady", "heavy", "torrential", "auto"]
   var index = modes.indexOf(normalizeMode(mode))
-  if (index < 0) return "auto"
+  if (index < 0) return "steady"
   return modes[(index + 1) % modes.length]
 }
 
@@ -864,9 +872,14 @@ function fullscreenOn(toplevels, workspaceId, hasFullscreen, specialWorkspaceNam
 }
 
 function forecastUrl(location) {
-  var lat = location && location.latitude
-  var lon = location && location.longitude
-  if (lat == null || lon == null || !isFinite(Number(lat)) || !isFinite(Number(lon))) return ""
+  var rawLat = location && location.latitude
+  var rawLon = location && location.longitude
+  if (rawLat == null || rawLon == null || rawLat === "" || rawLon === ""
+      || typeof rawLat === "boolean" || typeof rawLon === "boolean")
+    return ""
+  var lat = Number(rawLat)
+  var lon = Number(rawLon)
+  if (!validCoords(lat, lon)) return ""
   return "https://api.open-meteo.com/v1/forecast"
     + "?latitude=" + encodeURIComponent(String(lat))
     + "&longitude=" + encodeURIComponent(String(lon))
@@ -1364,7 +1377,7 @@ function createState(width, height, options) {
   options = options || {}
   var pixel = options.pixel || 3
   var seed = options.seed == null ? 1 : options.seed
-  var mode = normalizeMode(options.mode || "auto")
+  var mode = normalizeMode(options.mode || "steady")
   var state = {
     width: width,
     height: height,

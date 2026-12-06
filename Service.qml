@@ -24,11 +24,11 @@ Item {
     return ["/usr/bin/python3", "-I", "-S", root.helper].concat(args)
   }
 
-  property string mode: "auto"
+  property string mode: "steady"
   property string speed: "calm"
   property string look: "theme"
   property string script: "pixels"
-  property string resumeMode: "auto"
+  property string resumeMode: "steady"
   property string intensity: "steady"
   property string precip: "rain"
   readonly property string activePrecip: RainModel.activePrecip(mode, resumeMode, weatherCode, precip)
@@ -39,14 +39,16 @@ Item {
   property real tiltX: 0
   property var location: ({ name: "", latitude: null, longitude: null })
   property bool modeLoaded: false
+  property bool locationLoaded: false
   property bool pendingWeatherRefresh: false
   readonly property bool weatherNeeded: RainModel.shouldFetchWeather(root.mode, root.modeLoaded)
   onWeatherNeededChanged: {
     if (weatherNeeded) {
-      weatherRead.running = false
-      weatherRead.running = true
+      root.startWeatherRead()
     } else {
+      root.locationLoaded = false
       root.pendingWeatherRefresh = false
+      weatherRead.stale = false
       weatherRead.running = false
       forecastProc.running = false
     }
@@ -156,12 +158,14 @@ Item {
     var speed = RainModel.normalizeSpeed(merged.speed)
     var look = RainModel.normalizeLook(merged.look)
     var script = RainModel.normalizeScript(merged.script)
-    var resume = RainModel.normalizeMode(merged.resumeMode)
     var intensity = RainModel.normalizeIntensity(merged.intensity)
     var precip = RainModel.normalizePrecip(merged.precip)
-    if (resume === "off") resume = "auto"
-    if (mode !== "off") resume = mode
     if (RainModel.isManualIntensity(mode)) intensity = mode
+    var resume = merged.resumeMode == null || merged.resumeMode === ""
+      ? intensity
+      : RainModel.normalizeMode(merged.resumeMode)
+    if (resume === "off") resume = intensity
+    if (mode !== "off") resume = mode
     var dirty = mode !== root.mode || speed !== root.speed || look !== root.look || script !== root.script || precip !== root.precip
     root.mode = mode
     root.speed = speed
@@ -272,8 +276,34 @@ Item {
     persistMode()
   }
 
-  function refreshWeather() {
+  function startStateRead() {
+    if (stateRead.running) {
+      stateRead.stale = true
+      return
+    }
+    stateRead.stale = false
+    stateRead.running = true
+  }
+
+  function startWeatherRead() {
     if (!root.weatherNeeded) return
+    root.locationLoaded = false
+    if (weatherRead.running) {
+      weatherRead.stale = true
+      return
+    }
+    weatherRead.stale = false
+    weatherRead.output = ""
+    weatherRead.streamDone = false
+    weatherRead.exited = false
+    weatherRead.exitCode = -1
+    weatherRead.exitStatus = -1
+    weatherRead.applied = false
+    weatherRead.running = true
+  }
+
+  function refreshWeather() {
+    if (!root.weatherNeeded || !root.locationLoaded) return
     if (forecastProc.running) {
       root.pendingWeatherRefresh = true
       return
@@ -305,10 +335,7 @@ Item {
     blockAllReads: true
     watchChanges: true
     printErrors: false
-    onFileChanged: {
-      stateRead.running = false
-      stateRead.running = true
-    }
+    onFileChanged: root.startStateRead()
   }
 
   FileView {
@@ -318,24 +345,27 @@ Item {
     blockAllReads: true
     watchChanges: root.weatherNeeded
     printErrors: false
-    onFileChanged: {
-      if (!root.weatherNeeded) return
-      weatherRead.running = false
-      weatherRead.running = true
-    }
+    onFileChanged: root.startWeatherRead()
   }
 
   Process {
     id: stateRead
+    property bool stale: false
     command: root.helperCmd(["read", "omarain.json"])
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.applyStateText(String(text || ""))
+      onStreamFinished: {
+        if (!stateRead.stale) root.applyStateText(String(text || ""))
+      }
     }
-    onExited: function(code) {
-      if (code !== 0) {
-        root.modeLoaded = true
-        root.bumpConfig()
+    onExited: function(code, status) {
+      if (stateRead.stale) {
+        stateRead.stale = false
+        Qt.callLater(root.startStateRead)
+        return
+      }
+      if (code !== 0 || status !== 0) {
+        root.applyStateText("")
       }
     }
   }
@@ -352,19 +382,41 @@ Item {
 
   Process {
     id: weatherRead
+    property string output: ""
+    property bool streamDone: false
+    property bool exited: false
+    property int exitCode: -1
+    property int exitStatus: -1
+    property bool applied: false
+    property bool stale: false
     command: root.helperCmd(["read-weather"])
+    function maybeApply() {
+      if (applied || !streamDone || !exited) return
+      applied = true
+      if (exitCode !== 0 || exitStatus !== 0 || !root.weatherNeeded) return
+      root.location = RainModel.parseLocationFile(output)
+      root.locationLoaded = true
+      root.refreshWeather()
+    }
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        if (!root.weatherNeeded) return
-        root.location = RainModel.parseLocationFile(String(text || ""))
-        root.refreshWeather()
+        weatherRead.output = String(text || "")
+        weatherRead.streamDone = true
+        weatherRead.maybeApply()
       }
     }
-    onExited: function(code) {
-      if (code === 0 || !root.weatherNeeded) return
-      root.location = RainModel.parseLocationFile("")
-      root.refreshWeather()
+    onExited: function(code, status) {
+      weatherRead.exited = true
+      weatherRead.exitCode = code
+      weatherRead.exitStatus = status
+      if (weatherRead.stale) {
+        weatherRead.stale = false
+        weatherRead.applied = true
+        if (root.weatherNeeded) Qt.callLater(root.startWeatherRead)
+        return
+      }
+      weatherRead.maybeApply()
     }
   }
 
@@ -378,8 +430,8 @@ Item {
     onExited: function() {
       if (!root.pendingWeatherRefresh) return
       root.pendingWeatherRefresh = false
-      if (!root.weatherNeeded) return
-      root.refreshWeather()
+      if (!root.weatherNeeded || !root.locationLoaded) return
+      Qt.callLater(root.refreshWeather)
     }
   }
 
@@ -394,7 +446,7 @@ Item {
   Timer {
     id: weatherTimer
     interval: 15 * 60 * 1000
-    running: root.weatherNeeded
+    running: root.weatherNeeded && root.locationLoaded
     repeat: true
     onTriggered: root.refreshWeather()
   }
@@ -402,7 +454,7 @@ Item {
   Timer {
     id: weatherRetryTimer
     interval: 4000
-    running: root.weatherNeeded && root.weatherCode == null
+    running: root.weatherNeeded && root.locationLoaded && root.weatherCode == null
     repeat: false
     onTriggered: if (root.weatherCode == null && !weatherRead.running) root.refreshWeather()
   }
@@ -467,7 +519,7 @@ Item {
   }
 
   Component.onCompleted: {
-    stateRead.running = true
+    root.startStateRead()
     hyprRefresh.restart()
   }
 

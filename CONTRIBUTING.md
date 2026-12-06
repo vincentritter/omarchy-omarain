@@ -35,7 +35,7 @@ Rain state lives in `~/.local/state/omarchy/omarain.json`. Weather location is `
 
 ## Screenshots
 
-`preview.png` is the panel card. `screenshots/` has the panel and wallpaper rain shots. Recapture on an empty workspace so the terminal is not in the crop. Candy and Heavy make the rain read in a still; restore Theme and Auto afterwards. Do not commit a panel that opens the about page on every click; that is only a local capture trick.
+`preview.png` is the panel card. `screenshots/` has the panel and wallpaper rain shots. Recapture on an empty workspace so the terminal is not in the crop. Candy and Heavy make the rain read in a still; restore Theme and Steady afterwards. Do not commit a panel that opens the about page on every click; that is only a local capture trick.
 
 ## Git
 

@@ -12,7 +12,7 @@ If the machine exposes an accelerometer (IIO or Apple SMC `position`), tilting t
 
 Left-click the bar icon to open the panel. The switch turns the overlay off and on, restoring the last mode. Right-click the icon to do the same without opening the panel.
 
-Follow weather matches rain or snow at the weather widget's location while precipitation is falling outside. Open-Meteo supplies the current snapshot, and this hour if that snapshot is already dry. If the location is missing, Omarain asks geojs for an IP location, then Open-Meteo. Turning Follow weather off reveals manual Rain/Snow and intensity controls; Torrential rain and live thunderstorms add occasional subtle lightning flashes behind the drops. The panel also sets speed and look. Candy is mixed neon, Frost is icy glacier tones, and Matrix can fall as glyphs in rain mode.
+Omarain starts in manual Steady rain with Rain/Snow and intensity controls visible. Turning Follow weather on matches rain or snow at the weather widget's location while precipitation is falling outside. Open-Meteo supplies the current snapshot, and this hour if that snapshot is already dry. If the location is missing, Omarain asks geojs for an IP location, then Open-Meteo. Torrential rain and live thunderstorms add occasional subtle lightning flashes behind the drops. The panel also sets speed and look. Candy is mixed neon, Frost is icy glacier tones, and Matrix can fall as glyphs in rain mode.
 
 ![Omarain panel](preview.png)
 
