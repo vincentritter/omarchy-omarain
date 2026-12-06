@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.2 — 2026-12-06
+
+### Fixed
+
+- Defaulted fresh installs and missing, invalid, or unreadable state files to manual `Steady` rain instead of `Auto`, so Omarain no longer sends saved coordinates to Open-Meteo or contacts GeoJS until Follow weather is explicitly enabled.
+- Prevented failed or restarted `read-weather` runs in `Service.qml` from falling back to GeoJS IP geolocation, disclosed Open-Meteo and IP fallback in the Follow weather toggle copy, rejected out-of-range or non-finite coordinates, rejected userinfo in HTTPS redirects, and stopped `state-io.py read` from creating missing state directories.
+
+Thanks to [@HANCORE-linux](https://github.com/HANCORE-linux) for catching this during marketplace verification review.
+
 ## 1.2.1 — 2026-12-03
 
 ### Fixed
