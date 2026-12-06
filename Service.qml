@@ -31,6 +31,7 @@ Item {
   property string resumeMode: "steady"
   property string intensity: "steady"
   property string precip: "rain"
+  property bool weatherConsent: false
   readonly property string activePrecip: RainModel.activePrecip(mode, resumeMode, weatherCode, precip)
   readonly property bool useGlyphs: RainModel.usesGlyphs(look, script, activePrecip)
   property var weatherCode: null
@@ -41,7 +42,7 @@ Item {
   property bool modeLoaded: false
   property bool locationLoaded: false
   property bool pendingWeatherRefresh: false
-  readonly property bool weatherNeeded: RainModel.shouldFetchWeather(root.mode, root.modeLoaded)
+  readonly property bool weatherNeeded: RainModel.shouldFetchWeather(root.mode, root.modeLoaded, root.weatherConsent)
   onWeatherNeededChanged: {
     if (weatherNeeded) {
       root.startWeatherRead()
@@ -106,11 +107,15 @@ Item {
 
   function setMode(next) {
     var mode = RainModel.normalizeMode(next)
+    if (!root.weatherConsent && mode === "auto") mode = root.intensity
     if (mode === "off") {
       if (root.mode !== "off") root.resumeMode = root.mode
     } else {
       root.resumeMode = mode
-      if (RainModel.isManualIntensity(mode)) root.intensity = mode
+      if (RainModel.isManualIntensity(mode)) {
+        root.intensity = mode
+        root.weatherConsent = false
+      }
     }
     if (mode === root.mode) {
       persistMode()
@@ -127,9 +132,11 @@ Item {
       intensity: root.intensity,
       resumeMode: root.resumeMode
     }, follow)
+    var consentChanged = applied.weatherConsent !== root.weatherConsent
     root.intensity = applied.intensity
     root.resumeMode = applied.resumeMode
-    if (applied.mode === root.mode) {
+    root.weatherConsent = applied.weatherConsent
+    if (applied.mode === root.mode && !consentChanged) {
       persistMode()
       return
     }
@@ -144,29 +151,34 @@ Item {
       intensity: root.intensity,
       resumeMode: root.resumeMode
     }, next)
-    var dirty = applied.mode !== root.mode
+    var dirty = applied.mode !== root.mode || applied.weatherConsent !== root.weatherConsent
     root.mode = applied.mode
     root.intensity = applied.intensity
     root.resumeMode = applied.resumeMode
+    root.weatherConsent = applied.weatherConsent
     if (dirty) root.bumpConfig()
     persistMode()
   }
 
   function syncFromPanel(merged) {
     if (!merged) return
+    var weatherConsent = merged.weatherConsent === true
     var mode = RainModel.normalizeMode(merged.mode)
     var speed = RainModel.normalizeSpeed(merged.speed)
     var look = RainModel.normalizeLook(merged.look)
     var script = RainModel.normalizeScript(merged.script)
     var intensity = RainModel.normalizeIntensity(merged.intensity)
     var precip = RainModel.normalizePrecip(merged.precip)
+    if (!weatherConsent && mode === "auto") mode = intensity
     if (RainModel.isManualIntensity(mode)) intensity = mode
     var resume = merged.resumeMode == null || merged.resumeMode === ""
       ? intensity
       : RainModel.normalizeMode(merged.resumeMode)
+    if (!weatherConsent && resume === "auto") resume = intensity
     if (resume === "off") resume = intensity
     if (mode !== "off") resume = mode
-    var dirty = mode !== root.mode || speed !== root.speed || look !== root.look || script !== root.script || precip !== root.precip
+    var dirty = mode !== root.mode || speed !== root.speed || look !== root.look || script !== root.script || precip !== root.precip || weatherConsent !== root.weatherConsent
+    root.weatherConsent = weatherConsent
     root.mode = mode
     root.speed = speed
     root.look = look
@@ -235,7 +247,7 @@ Item {
 
   function persistMode() {
     if (!root.modeLoaded) return
-    stateWrite.pending = RainModel.stateFileBody(root.mode, root.weatherCode, root.speed, root.look, root.script, root.resumeMode, root.intensity, root.precip)
+    stateWrite.pending = RainModel.stateFileBody(root.mode, root.weatherCode, root.speed, root.look, root.script, root.resumeMode, root.intensity, root.precip, root.weatherConsent)
     stateWrite.command = root.helperCmd(["write", "omarain.json"])
     stateWrite.running = false
     stateWrite.stdinEnabled = true
@@ -317,6 +329,7 @@ Item {
   function applyStateText(raw) {
     var next = RainModel.parseStateFile(raw)
     if (next.weatherCode != null) root.weatherCode = next.weatherCode
+    root.weatherConsent = next.weatherConsent
     root.mode = next.mode
     root.speed = next.speed
     root.look = next.look

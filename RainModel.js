@@ -626,12 +626,14 @@ function parseStateFile(raw) {
     script: "pixels",
     resumeMode: "steady",
     intensity: "steady",
-    precip: "rain"
+    precip: "rain",
+    weatherConsent: false
   }
   try {
     var data = boundedJson(raw, 65536)
     if (!data) return out
     if (!data || typeof data !== "object") return out
+    out.weatherConsent = data.weatherConsent === true
     out.mode = normalizeMode(data.mode)
     out.speed = normalizeSpeed(data.speed)
     out.look = normalizeLook(data.look)
@@ -645,9 +647,11 @@ function parseStateFile(raw) {
       if (isFinite(code)) out.weatherCode = code
     }
     out.intensity = normalizeIntensity(data.intensity)
+    if (!out.weatherConsent && out.mode === "auto") out.mode = out.intensity
     var resume = data.resumeMode == null || data.resumeMode === ""
       ? out.intensity
       : normalizeMode(data.resumeMode)
+    if (!out.weatherConsent && resume === "auto") resume = out.intensity
     out.resumeMode = resume === "off" ? out.intensity : resume
     if (out.mode !== "off") out.resumeMode = out.mode
     if (isManualIntensity(out.mode)) out.intensity = out.mode
@@ -663,13 +667,16 @@ function parseModeFile(raw) {
   return parseStateFile(raw).mode
 }
 
-function stateFileBody(mode, weatherCode, speed, look, script, resumeMode, intensity, precip) {
+function stateFileBody(mode, weatherCode, speed, look, script, resumeMode, intensity, precip, weatherConsent) {
+  var consent = weatherConsent === true
   var nextMode = normalizeMode(mode)
   var nextIntensity = normalizeIntensity(intensity)
+  if (!consent && nextMode === "auto") nextMode = nextIntensity
   if (isManualIntensity(nextMode)) nextIntensity = nextMode
   var resume = resumeMode === undefined || resumeMode === null || resumeMode === ""
     ? nextIntensity
     : normalizeMode(resumeMode)
+  if (!consent && resume === "auto") resume = nextIntensity
   if (resume === "off") resume = nextIntensity
   if (nextMode !== "off") resume = nextMode
   var body = "{\n  \"mode\": \"" + nextMode + "\""
@@ -681,15 +688,19 @@ function stateFileBody(mode, weatherCode, speed, look, script, resumeMode, inten
   body += ",\n  \"resumeMode\": \"" + resume + "\""
   body += ",\n  \"intensity\": \"" + nextIntensity + "\""
   body += ",\n  \"precip\": \"" + normalizePrecip(precip) + "\""
+  body += ",\n  \"weatherConsent\": " + (consent ? "true" : "false")
   return body + "\n}\n"
 }
 
 function modeFileBody(mode) {
-  return stateFileBody(mode, null, "calm", "theme", "pixels", mode, "steady", "rain")
+  return stateFileBody(mode, null, "calm", "theme", "pixels", mode, "steady", "rain", false)
 }
 
-function mergeState(raw, mode, weatherCode, speed, look, script, resumeMode, intensity, precip) {
+function mergeState(raw, mode, weatherCode, speed, look, script, resumeMode, intensity, precip, weatherConsent) {
   var current = parseStateFile(raw)
+  var nextConsent = weatherConsent === undefined || weatherConsent === null
+    ? current.weatherConsent
+    : weatherConsent === true
   var nextMode = mode === undefined || mode === null || mode === "" ? current.mode : normalizeMode(mode)
   var nextCode = weatherCode != null && weatherCode !== "" && isFinite(Number(weatherCode))
     ? Number(weatherCode)
@@ -706,7 +717,12 @@ function mergeState(raw, mode, weatherCode, speed, look, script, resumeMode, int
   var nextPrecip = precip === undefined || precip === null || precip === ""
     ? current.precip
     : normalizePrecip(precip)
-  if (isManualIntensity(nextMode)) nextIntensity = nextMode
+  if (!nextConsent && nextMode === "auto") nextMode = nextIntensity
+  if (isManualIntensity(nextMode)) {
+    nextIntensity = nextMode
+    nextConsent = false
+  }
+  if (!nextConsent && nextResume === "auto") nextResume = nextIntensity
   if (nextResume === "off") nextResume = nextIntensity
   if (nextMode !== "off") nextResume = nextMode
   return {
@@ -717,13 +733,18 @@ function mergeState(raw, mode, weatherCode, speed, look, script, resumeMode, int
     script: nextScript,
     resumeMode: nextResume,
     intensity: nextIntensity,
-    precip: nextPrecip
+    precip: nextPrecip,
+    weatherConsent: nextConsent
   }
 }
 
-function toggleOnOff(mode, resumeMode) {
+function toggleOnOff(mode, resumeMode, weatherConsent) {
   mode = normalizeMode(mode)
   var resume = normalizeMode(resumeMode)
+  if (weatherConsent !== true) {
+    if (mode === "auto") mode = "steady"
+    if (resume === "auto") resume = "steady"
+  }
   if (resume === "off") resume = "steady"
   if (mode === "off") return { mode: resume, resumeMode: resume }
   return { mode: "off", resumeMode: mode }
@@ -811,18 +832,20 @@ function intensityFromIndex(index) {
   return options[i].value
 }
 
-function followWeatherActive(mode, resumeMode) {
+function followWeatherActive(mode, resumeMode, weatherConsent) {
+  if (weatherConsent !== true) return false
   mode = normalizeMode(mode)
   if (mode === "auto") return true
   if (mode === "off") return normalizeMode(resumeMode) === "auto"
   return false
 }
 
-function shouldFetchWeather(mode, modeLoaded) {
-  return modeLoaded === true && normalizeMode(mode) === "auto"
+function shouldFetchWeather(mode, modeLoaded, weatherConsent) {
+  return modeLoaded === true && weatherConsent === true && normalizeMode(mode) === "auto"
 }
 
 function applyFollowWeather(state, follow) {
+  var on = follow === true
   var mode = normalizeMode(state && state.mode)
   var intensity = normalizeIntensity(state && state.intensity)
   if (isManualIntensity(mode)) intensity = mode
@@ -830,18 +853,19 @@ function applyFollowWeather(state, follow) {
     return {
       mode: "off",
       intensity: intensity,
-      resumeMode: follow ? "auto" : intensity
+      resumeMode: on ? "auto" : intensity,
+      weatherConsent: on
     }
   }
-  if (follow) return { mode: "auto", intensity: intensity, resumeMode: "auto" }
-  return { mode: intensity, intensity: intensity, resumeMode: intensity }
+  if (on) return { mode: "auto", intensity: intensity, resumeMode: "auto", weatherConsent: true }
+  return { mode: intensity, intensity: intensity, resumeMode: intensity, weatherConsent: false }
 }
 
 function applyIntensityChoice(state, next) {
   var intensity = normalizeIntensity(next)
   var mode = normalizeMode(state && state.mode)
-  if (mode === "off") return { mode: "off", intensity: intensity, resumeMode: intensity }
-  return { mode: intensity, intensity: intensity, resumeMode: intensity }
+  if (mode === "off") return { mode: "off", intensity: intensity, resumeMode: intensity, weatherConsent: false }
+  return { mode: intensity, intensity: intensity, resumeMode: intensity, weatherConsent: false }
 }
 
 function panelSections(look, followWeather, precip) {

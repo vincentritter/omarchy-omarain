@@ -25,7 +25,7 @@ Panel {
   readonly property var looks: RainModel.lookOptions()
   readonly property color foreground: bar && bar.foreground !== undefined ? bar.foreground : Commons.Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property bool followWeather: RainModel.followWeatherActive(mode, resumeMode)
+  readonly property bool followWeather: RainModel.followWeatherActive(mode, resumeMode, weatherConsent)
   readonly property string displayedPrecip: sharedService
     ? RainModel.normalizePrecip(sharedService.precip)
     : RainModel.normalizePrecip(precip)
@@ -48,6 +48,7 @@ Panel {
   property string resumeMode: "steady"
   property string intensity: "steady"
   property string precip: "rain"
+  property bool weatherConsent: false
   property var weatherCode: null
   property int precipIndex: 0
   property int speedIndex: 0
@@ -85,7 +86,8 @@ Panel {
         script: RainModel.normalizeScript(sharedService.script),
         resumeMode: RainModel.normalizeMode(sharedService.resumeMode),
         intensity: RainModel.normalizeIntensity(sharedService.intensity),
-        precip: RainModel.normalizePrecip(sharedService.precip)
+        precip: RainModel.normalizePrecip(sharedService.precip),
+        weatherConsent: sharedService.weatherConsent === true
       }
     }
     return {
@@ -96,11 +98,13 @@ Panel {
       script: root.script,
       resumeMode: root.resumeMode,
       intensity: root.intensity,
-      precip: root.precip
+      precip: root.precip,
+      weatherConsent: root.weatherConsent === true
     }
   }
 
   function persistMerged(merged) {
+    root.weatherConsent = merged.weatherConsent === true
     root.mode = merged.mode
     root.speed = merged.speed
     root.look = merged.look
@@ -114,12 +118,12 @@ Panel {
     lookIndex = RainModel.lookChipIndex(merged.look)
     if ((!RainModel.usesGlyphs(root.look, "glyphs", RainModel.activePrecip(merged.mode, merged.resumeMode, merged.weatherCode, merged.precip))) && root.focusSection === "glyphs")
       root.focusSection = "look"
-    if (RainModel.followWeatherActive(merged.mode, merged.resumeMode) && (root.focusSection === "intensity" || root.focusSection === "precip"))
+    if (RainModel.followWeatherActive(merged.mode, merged.resumeMode, root.weatherConsent) && (root.focusSection === "intensity" || root.focusSection === "precip"))
       root.focusSection = "weather"
     if (sharedService && typeof sharedService.syncFromPanel === "function")
       sharedService.syncFromPanel(merged)
     else {
-      stateWrite.pending = RainModel.stateFileBody(merged.mode, merged.weatherCode, merged.speed, merged.look, merged.script, merged.resumeMode, merged.intensity, merged.precip)
+      stateWrite.pending = RainModel.stateFileBody(merged.mode, merged.weatherCode, merged.speed, merged.look, merged.script, merged.resumeMode, merged.intensity, merged.precip, root.weatherConsent)
       stateWrite.running = false
       stateWrite.stdinEnabled = true
       stateWrite.running = true
@@ -140,12 +144,12 @@ Panel {
 
   function currentStateText() {
     var s = liveSnapshot()
-    return RainModel.stateFileBody(s.mode, s.weatherCode, s.speed, s.look, s.script, s.resumeMode, s.intensity, s.precip)
+    return RainModel.stateFileBody(s.mode, s.weatherCode, s.speed, s.look, s.script, s.resumeMode, s.intensity, s.precip, s.weatherConsent)
   }
 
   function setMode(next) {
     var s = liveSnapshot()
-    var merged = RainModel.mergeState(currentStateText(), next, s.weatherCode, s.speed, s.look, s.script, s.resumeMode, s.intensity, s.precip)
+    var merged = RainModel.mergeState(currentStateText(), next, s.weatherCode, s.speed, s.look, s.script, s.resumeMode, s.intensity, s.precip, s.weatherConsent)
     persistMerged(merged)
   }
 
@@ -156,7 +160,7 @@ Panel {
       intensity: s.intensity,
       resumeMode: s.resumeMode
     }, follow)
-    var merged = RainModel.mergeState(currentStateText(), applied.mode, s.weatherCode, s.speed, s.look, s.script, applied.resumeMode, applied.intensity, s.precip)
+    var merged = RainModel.mergeState(currentStateText(), applied.mode, s.weatherCode, s.speed, s.look, s.script, applied.resumeMode, applied.intensity, s.precip, applied.weatherConsent)
     persistMerged(merged)
   }
 
@@ -167,19 +171,19 @@ Panel {
       intensity: s.intensity,
       resumeMode: s.resumeMode
     }, next)
-    var merged = RainModel.mergeState(currentStateText(), applied.mode, s.weatherCode, s.speed, s.look, s.script, applied.resumeMode, applied.intensity, s.precip)
+    var merged = RainModel.mergeState(currentStateText(), applied.mode, s.weatherCode, s.speed, s.look, s.script, applied.resumeMode, applied.intensity, s.precip, applied.weatherConsent)
     persistMerged(merged)
   }
 
   function setPrecip(next) {
     var s = liveSnapshot()
-    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, s.speed, s.look, s.script, s.resumeMode, s.intensity, next)
+    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, s.speed, s.look, s.script, s.resumeMode, s.intensity, next, s.weatherConsent)
     persistMerged(merged)
   }
 
   function setSpeed(next) {
     var s = liveSnapshot()
-    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, next, s.look, s.script, s.resumeMode, s.intensity, s.precip)
+    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, next, s.look, s.script, s.resumeMode, s.intensity, s.precip, s.weatherConsent)
     persistMerged(merged)
   }
 
@@ -188,14 +192,14 @@ Panel {
     var look = RainModel.normalizeLook(next)
     var script = s.script
     if (look === "matrix" && s.look !== "matrix") script = "glyphs"
-    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, s.speed, look, script, s.resumeMode, s.intensity, s.precip)
+    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, s.speed, look, script, s.resumeMode, s.intensity, s.precip, s.weatherConsent)
     persistMerged(merged)
   }
 
   function setGlyphs(on) {
     var s = liveSnapshot()
     if (s.look !== "matrix") return
-    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, s.speed, "matrix", on ? "glyphs" : "pixels", s.resumeMode, s.intensity, s.precip)
+    var merged = RainModel.mergeState(currentStateText(), s.mode, s.weatherCode, s.speed, "matrix", on ? "glyphs" : "pixels", s.resumeMode, s.intensity, s.precip, s.weatherConsent)
     persistMerged(merged)
   }
 
@@ -205,8 +209,8 @@ Panel {
 
   function toggleRain() {
     var s = liveSnapshot()
-    var next = RainModel.toggleOnOff(s.mode, s.resumeMode)
-    var merged = RainModel.mergeState(currentStateText(), next.mode, s.weatherCode, s.speed, s.look, s.script, next.resumeMode, s.intensity, s.precip)
+    var next = RainModel.toggleOnOff(s.mode, s.resumeMode, s.weatherConsent)
+    var merged = RainModel.mergeState(currentStateText(), next.mode, s.weatherCode, s.speed, s.look, s.script, next.resumeMode, s.intensity, s.precip, s.weatherConsent)
     persistMerged(merged)
   }
 
@@ -360,6 +364,7 @@ Panel {
 
   function applyStateText(raw) {
     var next = RainModel.parseStateFile(raw)
+    root.weatherConsent = next.weatherConsent
     root.mode = next.mode
     root.speed = next.speed
     root.look = next.look
@@ -378,6 +383,7 @@ Panel {
 
   function applyServiceState() {
     if (!sharedService) return
+    root.weatherConsent = sharedService.weatherConsent === true
     root.mode = RainModel.normalizeMode(sharedService.mode)
     root.weatherCode = sharedService.weatherCode
     root.speed = RainModel.normalizeSpeed(sharedService.speed)
@@ -403,6 +409,7 @@ Panel {
     function onResumeModeChanged() { root.applyServiceState() }
     function onIntensityChanged() { root.applyServiceState() }
     function onPrecipChanged() { root.applyServiceState() }
+    function onWeatherConsentChanged() { root.applyServiceState() }
   }
 
   Timer {
