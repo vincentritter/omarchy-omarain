@@ -1586,6 +1586,85 @@ function step(state, dt) {
   gatherLive(state)
 }
 
+function stageDropCount(mode, weatherCode, precipitation) {
+  mode = normalizeMode(mode)
+  if (mode === "off") return 0
+  if (mode === "light") return 14
+  if (mode === "steady") return 24
+  if (mode === "heavy") return 38
+  if (mode === "torrential") return 56
+  var level = resolveIntensity("auto", weatherCode, 0, precipitation)
+  if (level <= 0) return 0
+  return Math.round(clamp(10 + level * 12, 10, 48))
+}
+
+function stageFallScale(speed, precip, slowMotion) {
+  var scale = previewFallScale(speed)
+  if (precip !== undefined && normalizePrecip(precip) === "snow") scale *= 0.42
+  if (slowMotion === true) scale *= 0.25
+  return scale
+}
+
+function stageWindFromCursor(cursorX, width, active) {
+  if (!active) return 0
+  var w = Number(width)
+  var x = Number(cursorX)
+  if (!isFinite(w) || w <= 0 || !isFinite(x)) return 0
+  var norm = clamp((x / w) * 2 - 1, -1, 1)
+  if (Math.abs(norm) < 0.08) return 0
+  var mag = (Math.abs(norm) - 0.08) / 0.92
+  return (norm < 0 ? -1 : 1) * mag * 85
+}
+
+function resolveStagePreview(base, hover) {
+  base = base || {}
+  hover = hover || {}
+  var hoverPrecip = hover.precip ? String(hover.precip) : ""
+  var hoverSpeed = hover.speed ? String(hover.speed) : ""
+  var hoverLook = hover.look ? String(hover.look) : ""
+  var previewing = !!(hoverPrecip || hoverSpeed || hoverLook)
+  var baseMode = normalizeMode(base.mode)
+  var baseDrops = stageDropCount(baseMode, base.weatherCode, base.precipitation)
+  var basePrecip = activePrecip(baseMode, base.resumeMode || base.intensity, base.weatherCode, base.precip)
+  var mode = previewing && baseDrops <= 0
+    ? normalizeIntensity(base.intensity)
+    : baseMode
+  var baseLook = normalizeLook(base.look)
+  var hoverLookNorm = hoverLook ? normalizeLook(hoverLook) : ""
+  var look = hoverLookNorm ? hoverLookNorm : baseLook
+  var speed = hoverSpeed ? normalizeSpeed(hoverSpeed) : normalizeSpeed(base.speed)
+  var precip = hoverPrecip ? normalizePrecip(hoverPrecip) : basePrecip
+  var script = hoverLookNorm === "matrix" && baseLook !== "matrix"
+    ? "glyphs"
+    : normalizeScript(base.script)
+  return {
+    previewing: previewing,
+    mode: mode,
+    precip: precip,
+    speed: speed,
+    look: look,
+    script: script,
+    useGlyphs: usesGlyphs(look, script, precip),
+    stormy: isStormy(mode, base.weatherCode, precip, base.precipitation),
+    dropCount: stageDropCount(mode, base.weatherCode, base.precipitation)
+  }
+}
+
+function stageBurstKind(mode, weatherCode, precip, precipitation) {
+  if (isStormy(mode, weatherCode, precip, precipitation)) return "lightning"
+  if (stageDropCount(mode, weatherCode, precipitation) <= 0) return "shimmer"
+  if (resolvePrecip(mode, weatherCode, precip) === "snow") return "flurry"
+  return "gust"
+}
+
+function stepStageDrift(current, snowing, intensityLevel, dt) {
+  var level = clamp(Number(current) || 0, 0, 1)
+  var stepDt = clamp(Number(dt) || 0, 0, 0.25)
+  if (stepDt <= 0) return level
+  var rate = snowing ? (0.04 + clamp(Number(intensityLevel) || 0, 0, 8) * 0.015) : -0.18
+  return clamp(level + rate * stepDt, 0, 1)
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     snapToGrid: snapToGrid,
@@ -1667,6 +1746,12 @@ if (typeof module !== "undefined") {
     applyFollowWeather: applyFollowWeather,
     applyIntensityChoice: applyIntensityChoice,
     panelSections: panelSections,
-    fullscreenOn: fullscreenOn
+    fullscreenOn: fullscreenOn,
+    stageDropCount: stageDropCount,
+    stageFallScale: stageFallScale,
+    stageWindFromCursor: stageWindFromCursor,
+    resolveStagePreview: resolveStagePreview,
+    stageBurstKind: stageBurstKind,
+    stepStageDrift: stepStageDrift
   }
 }

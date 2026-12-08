@@ -1191,3 +1191,114 @@ test("missing, invalid, or legacy Auto state never triggers Follow weather witho
   assert.equal(RainModel.shouldFetchWeather(explicit.mode, true, explicit.weatherConsent), true)
   assert.equal(RainModel.followWeatherActive(explicit.mode, explicit.resumeMode, explicit.weatherConsent), true)
 })
+
+test("stageDropCount scales cleanly across manual and auto modes", () => {
+  assert.equal(RainModel.stageDropCount("off"), 0)
+  assert.ok(RainModel.stageDropCount("light") > 0)
+  assert.ok(RainModel.stageDropCount("steady") > RainModel.stageDropCount("light"))
+  assert.ok(RainModel.stageDropCount("heavy") > RainModel.stageDropCount("steady"))
+  assert.ok(RainModel.stageDropCount("torrential") > RainModel.stageDropCount("heavy"))
+  assert.equal(RainModel.stageDropCount("auto", 0, 0), 0)
+  assert.equal(RainModel.stageDropCount("auto", 61, 0), 0)
+  assert.ok(RainModel.stageDropCount("auto", 61, 1.2) >= 10)
+  assert.ok(RainModel.stageDropCount("auto", 95, 4.0) > RainModel.stageDropCount("auto", 51, 0.2))
+})
+
+test("stageFallScale softens snow and quarters speed in slow motion", () => {
+  const calmRain = RainModel.stageFallScale("calm", "rain", false)
+  const calmSnow = RainModel.stageFallScale("calm", "snow", false)
+  const hyperRain = RainModel.stageFallScale("hyper", "rain", false)
+  const slowHyper = RainModel.stageFallScale("hyper", "rain", true)
+  assert.ok(calmSnow < calmRain)
+  assert.ok(hyperRain > calmRain)
+  assert.equal(slowHyper, hyperRain * 0.25)
+})
+
+test("stageWindFromCursor stays calm near center and leans toward the pointer", () => {
+  assert.equal(RainModel.stageWindFromCursor(100, 300, false), 0)
+  assert.equal(RainModel.stageWindFromCursor(150, 300, true), 0)
+  assert.equal(RainModel.stageWindFromCursor(155, 300, true), 0)
+  assert.ok(RainModel.stageWindFromCursor(0, 300, true) < -70)
+  assert.ok(RainModel.stageWindFromCursor(300, 300, true) > 70)
+  assert.equal(RainModel.stageWindFromCursor(150, 0, true), 0)
+})
+
+test("resolveStagePreview overrides hovered chip settings and previews even when paused or dry", () => {
+  const base = {
+    mode: "off",
+    intensity: "heavy",
+    resumeMode: "heavy",
+    precip: "rain",
+    speed: "calm",
+    look: "theme",
+    script: "pixels",
+    weatherCode: null,
+    precipitation: null
+  }
+  const idle = RainModel.resolveStagePreview(base, {})
+  assert.equal(idle.previewing, false)
+  assert.equal(idle.mode, "off")
+  assert.equal(idle.dropCount, 0)
+
+  const matrixHover = RainModel.resolveStagePreview(base, { look: "MATRIX" })
+  assert.equal(matrixHover.previewing, true)
+  assert.equal(matrixHover.mode, "heavy")
+  assert.equal(matrixHover.look, "matrix")
+  assert.equal(matrixHover.useGlyphs, true)
+  assert.ok(matrixHover.dropCount > 0)
+
+  const matrixPixels = RainModel.resolveStagePreview(
+    Object.assign({}, base, { mode: "steady", look: "matrix", script: "pixels" }),
+    { look: "matrix" }
+  )
+  assert.equal(matrixPixels.script, "pixels")
+  assert.equal(matrixPixels.useGlyphs, false)
+
+  const dryAutoSpeed = RainModel.resolveStagePreview(
+    Object.assign({}, base, { mode: "auto", weatherCode: 0, precipitation: 0 }),
+    { speed: "hyper" }
+  )
+  assert.equal(dryAutoSpeed.previewing, true)
+  assert.equal(dryAutoSpeed.mode, "heavy")
+  assert.equal(dryAutoSpeed.speed, "hyper")
+  assert.ok(dryAutoSpeed.dropCount > 0)
+
+  const pausedAutoSnow = RainModel.resolveStagePreview(
+    Object.assign({}, base, { mode: "off", resumeMode: "auto", weatherCode: 73, precip: "rain" }),
+    { look: "frost" }
+  )
+  assert.equal(pausedAutoSnow.precip, "snow")
+  assert.equal(pausedAutoSnow.look, "frost")
+
+  const snowHover = RainModel.resolveStagePreview(
+    Object.assign({}, base, { mode: "torrential", look: "matrix", script: "glyphs" }),
+    { precip: "snow" }
+  )
+  assert.equal(snowHover.precip, "snow")
+  assert.equal(snowHover.useGlyphs, false)
+  assert.equal(snowHover.stormy, false)
+})
+
+test("stageBurstKind picks lightning for storms, flurry for snow, shimmer when paused or dry, and gust otherwise", () => {
+  assert.equal(RainModel.stageBurstKind("torrential", null, "rain", null), "lightning")
+  assert.equal(RainModel.stageBurstKind("auto", 95, "rain", 2.0), "lightning")
+  assert.equal(RainModel.stageBurstKind("torrential", null, "snow", null), "flurry")
+  assert.equal(RainModel.stageBurstKind("steady", null, "snow", null), "flurry")
+  assert.equal(RainModel.stageBurstKind("auto", 73, "rain", 1.2), "flurry")
+  assert.equal(RainModel.stageBurstKind("off", null, "rain", null), "shimmer")
+  assert.equal(RainModel.stageBurstKind("auto", 0, "rain", 0), "shimmer")
+  assert.equal(RainModel.stageBurstKind("auto", 61, "rain", 0), "shimmer")
+  assert.equal(RainModel.stageBurstKind("steady", null, "rain", null), "gust")
+})
+
+test("stepStageDrift builds up during snow and melts smoothly when dry or raining", () => {
+  let drift = 0
+  for (let i = 0; i < 40; i++) drift = RainModel.stepStageDrift(drift, true, 3.4, 0.1)
+  assert.ok(drift > 0.25)
+  assert.ok(drift <= 1)
+  const peak = drift
+  for (let i = 0; i < 40; i++) drift = RainModel.stepStageDrift(drift, false, 1, 0.1)
+  assert.ok(drift < peak)
+  for (let i = 0; i < 80; i++) drift = RainModel.stepStageDrift(drift, false, 1, 0.1)
+  assert.equal(drift, 0)
+})

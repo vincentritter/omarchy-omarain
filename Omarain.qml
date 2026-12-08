@@ -55,6 +55,11 @@ Panel {
   property int lookIndex: 0
   property string focusSection: "power"
   property bool cursorActive: false
+  property string hoverPrecip: ""
+  property string hoverSpeed: ""
+  property string hoverLook: ""
+  property int openPulse: 0
+  property int statePulse: 0
 
   readonly property var sharedService: bar && bar.shell && typeof bar.shell.serviceFor === "function"
     ? bar.shell.serviceFor(moduleName) : null
@@ -64,14 +69,57 @@ Panel {
   readonly property string displayedLook: sharedService
     ? RainModel.normalizeLook(sharedService.look)
     : RainModel.normalizeLook(look)
+  readonly property var stagePreview: RainModel.resolveStagePreview({
+    mode: root.mode,
+    intensity: root.intensity,
+    resumeMode: root.resumeMode,
+    precip: root.displayedPrecip,
+    speed: root.displayedSpeed,
+    look: root.displayedLook,
+    script: root.script,
+    weatherCode: root.weatherCode,
+    precipitation: root.sharedService ? root.sharedService.precipitation : null
+  }, {
+    precip: root.hoverPrecip,
+    speed: root.hoverSpeed,
+    look: root.hoverLook
+  })
+  readonly property bool baseSkyDry: RainModel.stageDropCount(
+    root.mode,
+    root.weatherCode,
+    root.sharedService ? root.sharedService.precipitation : null
+  ) <= 0
+  readonly property string stagePreviewLabel: {
+    if (root.hoverLook !== "" && (root.hoverLook !== root.displayedLook || root.baseSkyDry))
+      return RainModel.lookLabel(root.hoverLook).toUpperCase()
+    if (root.hoverSpeed !== "" && (root.hoverSpeed !== root.displayedSpeed || root.baseSkyDry))
+      return RainModel.speedLabel(root.hoverSpeed).toUpperCase()
+    if (root.hoverPrecip !== "" && (root.hoverPrecip !== root.displayedPrecip || root.baseSkyDry))
+      return RainModel.precipLabel(root.hoverPrecip).toUpperCase()
+    return ""
+  }
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
   readonly property string heroStatusText: RainModel.heroStatus(mode, weatherCode, displayedPrecip)
 
+  function clearHoverPreview() {
+    hoverPrecip = ""
+    hoverSpeed = ""
+    hoverLook = ""
+  }
+
   function showHelp(open) {
     var next = open === true
     if (helpOpen === next || pageFlip.running) return
+    clearHoverPreview()
+    if (Style.reduceMotion) {
+      helpOpen = next
+      pendingHelpOpen = next
+      if (panelFlick) panelFlick.contentY = 0
+      Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+      return
+    }
     pendingHelpOpen = next
     pageFlip.restart()
   }
@@ -104,6 +152,9 @@ Panel {
   }
 
   function persistMerged(merged) {
+    var prevOn = root.mode !== "off"
+    var prevPrecip = root.activePrecip
+    var nextPrecip = RainModel.activePrecip(merged.mode, merged.resumeMode, merged.weatherCode, merged.precip)
     root.weatherConsent = merged.weatherConsent === true
     root.mode = merged.mode
     root.speed = merged.speed
@@ -113,6 +164,8 @@ Panel {
     root.intensity = merged.intensity
     root.precip = merged.precip
     root.weatherCode = merged.weatherCode
+    if (prevOn !== (merged.mode !== "off") || prevPrecip !== nextPrecip)
+      root.statePulse++
     precipIndex = RainModel.precipChipIndex(merged.precip)
     speedIndex = RainModel.speedChipIndex(merged.speed)
     lookIndex = RainModel.lookChipIndex(merged.look)
@@ -227,12 +280,39 @@ Panel {
     focusSection = sections[0]
   }
 
+  function syncKeyboardPreview() {
+    if (!cursorActive) {
+      clearHoverPreview()
+      return
+    }
+    if (focusSection === "precip" && precipIndex >= 0 && precipIndex < precips.length) {
+      hoverPrecip = precips[precipIndex].value
+      hoverSpeed = ""
+      hoverLook = ""
+      return
+    }
+    if (focusSection === "speed" && speedIndex >= 0 && speedIndex < speeds.length) {
+      hoverPrecip = ""
+      hoverSpeed = speeds[speedIndex].value
+      hoverLook = ""
+      return
+    }
+    if (focusSection === "look" && lookIndex >= 0 && lookIndex < looks.length) {
+      hoverPrecip = ""
+      hoverSpeed = ""
+      hoverLook = looks[lookIndex].value
+      return
+    }
+    clearHoverPreview()
+  }
+
   function moveCursor(dx, dy) {
     if (!cursorActive) {
       cursorActive = true
       precipIndex = selectedPrecipIndex()
       speedIndex = selectedSpeedIndex()
       lookIndex = selectedLookIndex()
+      syncKeyboardPreview()
       return
     }
     clampSection()
@@ -243,6 +323,7 @@ Panel {
       if (section < 0) section = 0
       if (section > sections.length - 1) section = sections.length - 1
       focusSection = sections[section]
+      syncKeyboardPreview()
       return
     }
     if (focusSection === "precip") {
@@ -250,6 +331,7 @@ Panel {
       if (p < 0) p = 0
       if (p > precips.length - 1) p = precips.length - 1
       precipIndex = p
+      syncKeyboardPreview()
       return
     }
     if (focusSection === "speed") {
@@ -257,6 +339,7 @@ Panel {
       if (s < 0) s = 0
       if (s > speeds.length - 1) s = speeds.length - 1
       speedIndex = s
+      syncKeyboardPreview()
       return
     }
     if (focusSection === "look") {
@@ -264,27 +347,46 @@ Panel {
       if (l < 0) l = 0
       if (l > looks.length - 1) l = looks.length - 1
       lookIndex = l
+      syncKeyboardPreview()
       return
     }
     if (focusSection === "intensity" && !root.followWeather) {
-      setIntensity(RainModel.intensityFromIndex(RainModel.intensityIndex(root.intensity) + dx))
+      var prevIntensity = root.intensity
+      var nextIntensity = RainModel.intensityFromIndex(RainModel.intensityIndex(root.intensity) + dx)
+      setIntensity(nextIntensity)
+      if (root.mode !== "off" && nextIntensity === "torrential" && prevIntensity !== "torrential" && !root.activeSnow && !Style.reduceMotion)
+        weatherStage.triggerLightning(true)
     }
+  }
+
+  function toggleFollowWeatherFromUi() {
+    setFollowWeather(!root.followWeather)
+    weatherStage.nudgeBreeze(root.followWeather ? 36 : -36)
+  }
+
+  function selectSpeedFromUi(value) {
+    setSpeed(value)
+    clearHoverPreview()
+    weatherStage.nudgeBreeze(value === "hyper" ? 58 : (value === "natural" ? 30 : -20))
   }
 
   function activateCursor() {
     if (!cursorActive) return
     clampSection()
     if (focusSection === "power") {
+      var waking = root.mode === "off"
       toggleRain()
+      if (waking && !Style.reduceMotion) weatherStage.triggerBurst(weatherStage.width * 0.5)
       return
     }
     if (focusSection === "weather") {
-      setFollowWeather(!root.followWeather)
+      toggleFollowWeatherFromUi()
       return
     }
     if (focusSection === "precip") {
       if (precipIndex < 0 || precipIndex >= precips.length) return
       setPrecip(precips[precipIndex].value)
+      clearHoverPreview()
       return
     }
     if (focusSection === "glyphs") {
@@ -293,12 +395,13 @@ Panel {
     }
     if (focusSection === "speed") {
       if (speedIndex < 0 || speedIndex >= speeds.length) return
-      setSpeed(speeds[speedIndex].value)
+      selectSpeedFromUi(speeds[speedIndex].value)
       return
     }
     if (focusSection === "look") {
       if (lookIndex < 0 || lookIndex >= looks.length) return
       setLook(looks[lookIndex].value)
+      clearHoverPreview()
     }
   }
 
@@ -423,11 +526,15 @@ Panel {
     if (opened) {
       applyServiceState()
       root.startStateRead()
+      clearHoverPreview()
       precipIndex = selectedPrecipIndex()
       speedIndex = selectedSpeedIndex()
       lookIndex = selectedLookIndex()
+      openPulse++
       return
     }
+    clearHoverPreview()
+    cursorActive = false
     pageFlip.stop()
     helpOpen = false
     pendingHelpOpen = false
@@ -441,7 +548,7 @@ Panel {
       property: "angle"
       from: 0
       to: 90
-      duration: 130
+      duration: Style.duration(130)
       easing.type: Easing.InQuad
     }
     ScriptAction {
@@ -456,7 +563,7 @@ Panel {
       property: "angle"
       from: -90
       to: 0
-      duration: 170
+      duration: Style.duration(170)
       easing.type: Easing.OutQuad
     }
     ScriptAction {
@@ -481,10 +588,30 @@ Panel {
     iconComponent: Component {
       Item {
         OmarainIcon {
+          id: barIcon
           anchors.centerIn: parent
           iconSize: Style.bar.iconCanvas
           color: root.foreground
           snow: root.activeSnow
+
+          SequentialAnimation {
+            id: barBlink
+            NumberAnimation {
+              target: barIcon
+              property: "opacity"
+              from: 0.35
+              to: 1.0
+              duration: Style.duration(240)
+              easing.type: Easing.OutCubic
+            }
+          }
+
+          Connections {
+            target: root
+            function onStatePulseChanged() {
+              if (!Style.reduceMotion) barBlink.restart()
+            }
+          }
         }
       }
     }
@@ -503,7 +630,11 @@ Panel {
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(380))
     contentHeight: panel.fittedContentHeight(
-      root.helpOpen ? helpPage.implicitHeight : column.implicitHeight,
+      root.helpOpen
+        ? helpPage.implicitHeight
+        : (column.implicitHeight
+            - manualSection.implicitHeight + manualSection.targetHeight
+            - glyphsSection.implicitHeight + glyphsSection.targetHeight),
       Style.space(620)
     )
 
@@ -549,14 +680,31 @@ Panel {
           width: panelFlick.width
           spacing: Style.space(12)
 
-          Item {
-            id: header
+          WeatherStage {
+            id: weatherStage
             width: parent.width
-            implicitHeight: hero.implicitHeight
+            active: root.opened && panel.visible && !root.helpOpen
+            mode: root.stagePreview.mode
+            precip: root.stagePreview.precip
+            speed: root.stagePreview.speed
+            look: root.stagePreview.look
+            script: root.stagePreview.script
+            weatherCode: root.weatherCode
+            precipitation: root.sharedService ? root.sharedService.precipitation : null
+            ambientWind: root.sharedService ? ((root.sharedService.windX || 0) + (root.sharedService.tiltX || 0)) : 0
+            previewing: root.stagePreview.previewing
+            previewLabel: root.stagePreviewLabel
+            hasCursor: root.headerHasCursor
+            foreground: root.foreground
+            accent: Commons.Color.accent
+            fontFamily: root.fontFamily
+            onPointerEntered: root.clearHoverPreview()
+
             readonly property bool ringVisible: root.headerHasCursor
             function focusHero() {
               root.cursorActive = true
               root.focusSection = "power"
+              root.clearHoverPreview()
             }
 
             PanelHero {
@@ -566,12 +714,44 @@ Panel {
               meta: root.heroStatusText
               foreground: root.foreground
               fontFamily: root.fontFamily
-              iconOpacity: root.mode === "off" ? 0.45 : 1
+              iconOpacity: weatherStage.pausedSky ? 0.5 : 1
+
+              Behavior on iconOpacity {
+                NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic }
+              }
+
+              onMetaChanged: {
+                if (root.opened && !Style.reduceMotion) metaPulse.restart()
+              }
+
+              SequentialAnimation {
+                id: metaPulse
+                NumberAnimation {
+                  target: hero
+                  property: "metaOpacity"
+                  from: 0.25
+                  to: 1.0
+                  duration: Style.duration(220)
+                  easing.type: Easing.OutCubic
+                }
+              }
+
               iconComponent: Component {
                 OmarainIcon {
+                  id: heroIcon
                   iconSize: Style.font.display
                   color: root.foreground
-                  snow: root.activeSnow
+                  snow: weatherStage.snow
+                  animated: root.opened && panel.visible && !root.helpOpen
+                  paused: weatherStage.pausedSky
+                  fallRate: weatherStage.smoothFallScale
+                  windLean: weatherStage.currentWind
+
+                  Connections {
+                    target: root
+                    function onOpenPulseChanged() { heroIcon.playArrival() }
+                    function onStatePulseChanged() { heroIcon.playPulse() }
+                  }
                 }
               }
               trailingControl: Component {
@@ -593,10 +773,14 @@ Panel {
                     id: powerSwitch
                     anchors.verticalCenter: parent.verticalCenter
                     checked: root.mode !== "off"
-                    hasCursor: header.ringVisible
+                    hasCursor: weatherStage.ringVisible
                     foreground: hero.foreground
-                    onHovered: function(on) { if (on) header.focusHero() }
-                    onToggled: root.toggleRain()
+                    onHovered: function(on) { if (on) weatherStage.focusHero() }
+                    onToggled: {
+                      var waking = root.mode === "off"
+                      root.toggleRain()
+                      if (waking && !Style.reduceMotion) weatherStage.triggerBurst(weatherStage.width * 0.5)
+                    }
 
                     PanelToolTip {
                       visible: powerSwitch.containsMouse
@@ -609,153 +793,259 @@ Panel {
             }
           }
 
-          PanelSeparator {
-            foreground: root.foreground
-          }
-
-          Toggle {
-            width: parent.width
-            label: "Follow weather"
-            description: "Fetch Open-Meteo at the weather widget's location, or by IP if unset."
-            checked: root.followWeather
-            hasCursor: root.cursorActive && root.focusSection === "weather"
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            onClicked: root.setFollowWeather(!root.followWeather)
-            onHovered: function(h) {
-              if (h) {
-                root.cursorActive = true
-                root.focusSection = "weather"
-              }
-            }
-          }
-
           Column {
-            visible: !root.followWeather
             width: parent.width
-            spacing: Style.space(10)
+            spacing: 0
 
-            PanelSectionHeader {
-              text: "TYPE"
+            Toggle {
+              width: parent.width
+              label: "Follow weather"
+              description: "Fetch Open-Meteo at the weather widget's location, or by IP if unset."
+              checked: root.followWeather
+              hasCursor: root.cursorActive && root.focusSection === "weather"
               foreground: root.foreground
               fontFamily: root.fontFamily
+              onClicked: root.toggleFollowWeatherFromUi()
+              onHovered: function(h) {
+                if (h) {
+                  root.cursorActive = true
+                  root.focusSection = "weather"
+                  root.clearHoverPreview()
+                }
+              }
             }
 
-            Row {
-              id: precipRow
+            CollapsibleSection {
+              id: manualSection
               width: parent.width
-              spacing: Style.space(6)
+              expanded: !root.followWeather
+              topGap: Style.space(12)
 
-              readonly property real cellWidth: (width - spacing * (root.precips.length - 1)) / root.precips.length
+              Column {
+                width: parent.width
+                spacing: Style.space(12)
 
-              Repeater {
-                model: root.precips
-                Item {
-                  required property var modelData
-                  required property int index
-                  width: precipRow.cellWidth
-                  implicitHeight: precipChip.implicitHeight
-                  height: precipChip.implicitHeight
+                Column {
+                  width: parent.width
+                  spacing: Style.space(10)
 
-                  Button {
-                    id: precipChip
-                    width: parent.width
-                    text: modelData.label
-                    fontSize: Style.font.bodySmall
+                  PanelSectionHeader {
+                    text: "TYPE"
                     foreground: root.foreground
                     fontFamily: root.fontFamily
-                    horizontalPadding: Style.spacing.controlPaddingX
-                    verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
-                    bordered: true
-                    selected: root.displayedPrecip === modelData.value
-                    hasCursor: root.cursorActive && root.focusSection === "precip" && root.precipIndex === index
-                    onClicked: root.setPrecip(modelData.value)
-                    onHovered: function(h) {
-                      if (h) {
-                        root.cursorActive = true
-                        root.focusSection = "precip"
-                        root.precipIndex = index
+                  }
+
+                  Item {
+                    id: precipRowWrap
+                    width: parent.width
+                    implicitHeight: precipRow.implicitHeight
+                    height: implicitHeight
+
+                    Row {
+                      id: precipRow
+                      width: parent.width
+                      spacing: Style.space(6)
+
+                      readonly property real cellWidth: (width - spacing * (root.precips.length - 1)) / root.precips.length
+
+                      Repeater {
+                        model: root.precips
+                        Item {
+                          required property var modelData
+                          required property int index
+                          width: precipRow.cellWidth
+                          implicitHeight: precipChip.implicitHeight
+                          height: precipChip.implicitHeight
+
+                          Button {
+                            id: precipChip
+                            width: parent.width
+                            text: modelData.label
+                            fontSize: Style.font.bodySmall
+                            foreground: root.foreground
+                            fontFamily: root.fontFamily
+                            horizontalPadding: Style.spacing.controlPaddingX
+                            verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
+                            bordered: true
+                            selected: root.displayedPrecip === modelData.value
+                            hasCursor: root.cursorActive && root.focusSection === "precip" && root.precipIndex === index
+                            onClicked: {
+                              root.setPrecip(modelData.value)
+                              root.clearHoverPreview()
+                            }
+                            onHovered: function(h) {
+                              if (h) {
+                                root.cursorActive = true
+                                root.focusSection = "precip"
+                                root.precipIndex = index
+                                root.hoverPrecip = modelData.value
+                                root.hoverSpeed = ""
+                                root.hoverLook = ""
+                              } else if (root.hoverPrecip === modelData.value) {
+                                root.hoverPrecip = ""
+                              }
+                            }
+                          }
+
+                          LookRain {
+                            anchors.fill: precipChip
+                            anchors.margins: 2
+                            look: root.displayedLook
+                            speed: root.displayedSpeed
+                            precip: modelData.value
+                            running: root.opened && panel.visible && !root.helpOpen && !root.followWeather && precipChip.hasCursor
+                            foreground: root.foreground
+                            accent: Commons.Color.accent
+                            z: 1
+                          }
+                        }
+                      }
+                    }
+
+                    Rectangle {
+                      id: precipIndicator
+                      enabled: false
+                      z: 3
+                      height: 2
+                      radius: 1
+                      readonly property int visualIndex: LayoutMirroring.enabled
+                        ? (root.precips.length - 1 - root.selectedPrecipIndex())
+                        : root.selectedPrecipIndex()
+                      width: Math.max(12, precipRow.cellWidth - Style.space(24))
+                      x: visualIndex * (precipRow.cellWidth + precipRow.spacing) + Style.space(12)
+                      anchors.bottom: parent.bottom
+                      anchors.bottomMargin: Style.space(4)
+                      color: weatherStage.animatedAccent
+                      opacity: 0.9
+
+                      Behavior on x {
+                        enabled: root.opened && panel.visible
+                        NumberAnimation {
+                          duration: Style.duration(200)
+                          easing.type: Easing.Bezier
+                          easing.bezierCurve: Style.easeOut
+                        }
+                      }
+                    }
+                  }
+                }
+
+                Column {
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  Item {
+                    width: parent.width
+                    implicitHeight: Math.max(intensityHeader.implicitHeight, intensityValue.implicitHeight)
+
+                    PanelSectionHeader {
+                      id: intensityHeader
+                      text: "INTENSITY"
+                      foreground: root.foreground
+                      fontFamily: root.fontFamily
+                      anchors.left: parent.left
+                      anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    Text {
+                      id: intensityValue
+                      property int lastIndex: -1
+                      property real slideY: 0
+                      textFormat: Text.PlainText
+                      text: RainModel.modeLabel(root.intensity)
+                      color: Qt.darker(root.foreground, 1.4)
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                      anchors.right: parent.right
+                      anchors.rightMargin: Style.space(6)
+                      anchors.verticalCenter: parent.verticalCenter
+                      transformOrigin: LayoutMirroring.enabled ? Item.Left : Item.Right
+                      transform: Translate { y: intensityValue.slideY }
+
+                      Component.onCompleted: lastIndex = RainModel.intensityIndex(root.intensity)
+
+                      onTextChanged: {
+                        var nextIdx = RainModel.intensityIndex(root.intensity)
+                        if (lastIndex < 0) {
+                          lastIndex = nextIdx
+                          return
+                        }
+                        var dir = nextIdx >= lastIndex ? 1 : -1
+                        lastIndex = nextIdx
+                        if (!root.opened || Style.reduceMotion) return
+                        intensitySlide.from = dir * Style.space(5)
+                        intensityPop.restart()
+                      }
+
+                      ParallelAnimation {
+                        id: intensityPop
+                        NumberAnimation {
+                          id: intensitySlide
+                          target: intensityValue
+                          property: "slideY"
+                          from: 5
+                          to: 0
+                          duration: Style.duration(180)
+                          easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                          target: intensityValue
+                          property: "opacity"
+                          from: 0.25
+                          to: 1.0
+                          duration: Style.duration(180)
+                          easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                          target: intensityValue
+                          property: "scale"
+                          from: 1.08
+                          to: 1.0
+                          duration: Style.duration(180)
+                          easing.type: Easing.OutCubic
+                        }
                       }
                     }
                   }
 
-                  LookRain {
-                    anchors.fill: precipChip
-                    anchors.margins: 2
-                    look: root.displayedLook
-                    speed: root.displayedSpeed
-                    precip: modelData.value
-                    running: precipChip.hasCursor
+                  CursorSurface {
+                    id: intensitySliderRow
+                    width: parent.width
+                    height: intensitySlider.implicitHeight + Style.spacing.controlGap
+                    hasCursor: root.cursorActive && root.focusSection === "intensity"
                     foreground: root.foreground
-                    accent: Commons.Color.accent
-                    z: 1
+                    outline: true
+
+                    PanelSlider {
+                      id: intensitySlider
+                      bar: root.bar
+                      anchors.fill: parent
+                      anchors.leftMargin: Style.space(6)
+                      anchors.rightMargin: Style.space(6)
+                      minimum: 0
+                      maximum: 3
+                      step: 1
+                      integer: true
+                      tickCount: 4
+                      value: RainModel.intensityIndex(root.intensity)
+                      onMoved: function(v) {
+                        var next = RainModel.intensityFromIndex(v)
+                        var prev = root.intensity
+                        root.setIntensity(next)
+                        if (root.mode !== "off" && next === "torrential" && prev !== "torrential" && !root.activeSnow && !Style.reduceMotion)
+                          weatherStage.triggerLightning(true)
+                      }
+                    }
+
+                    HoverHandler {
+                      onHoveredChanged: if (hovered) {
+                        root.cursorActive = true
+                        root.focusSection = "intensity"
+                        root.clearHoverPreview()
+                      }
+                    }
                   }
-                }
-              }
-            }
-          }
-
-          Column {
-            visible: !root.followWeather
-            width: parent.width
-            spacing: Style.space(6)
-
-            Item {
-              width: parent.width
-              implicitHeight: Math.max(intensityHeader.implicitHeight, intensityValue.implicitHeight)
-
-              PanelSectionHeader {
-                id: intensityHeader
-                text: "INTENSITY"
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-              }
-
-              Text {
-                id: intensityValue
-                textFormat: Text.PlainText
-                text: RainModel.modeLabel(root.intensity)
-                color: Qt.darker(root.foreground, 1.4)
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
-                anchors.right: parent.right
-                anchors.rightMargin: Style.space(6)
-                anchors.verticalCenter: parent.verticalCenter
-              }
-            }
-
-            CursorSurface {
-              id: intensitySliderRow
-              width: parent.width
-              height: intensitySlider.implicitHeight + Style.spacing.controlGap
-              hasCursor: root.cursorActive && root.focusSection === "intensity"
-              foreground: root.foreground
-              outline: true
-
-              PanelSlider {
-                id: intensitySlider
-                bar: root.bar
-                anchors.fill: parent
-                anchors.leftMargin: Style.space(6)
-                anchors.rightMargin: Style.space(6)
-                minimum: 0
-                maximum: 3
-                step: 1
-                integer: true
-                tickCount: 4
-                value: RainModel.intensityIndex(root.intensity)
-                onMoved: function(v) {
-                  root.setIntensity(RainModel.intensityFromIndex(v))
-                }
-              }
-
-              HoverHandler {
-                onHoveredChanged: if (hovered) {
-                  root.cursorActive = true
-                  root.focusSection = "intensity"
                 }
               }
             }
@@ -771,55 +1061,93 @@ Panel {
               fontFamily: root.fontFamily
             }
 
-            Row {
-              id: speedRow
+            Item {
+              id: speedRowWrap
               width: parent.width
-              spacing: Style.space(6)
+              implicitHeight: speedRow.implicitHeight
+              height: implicitHeight
 
-              readonly property real cellWidth: (width - spacing * (root.speeds.length - 1)) / root.speeds.length
+              Row {
+                id: speedRow
+                width: parent.width
+                spacing: Style.space(6)
 
-              Repeater {
-                model: root.speeds
-                Item {
-                  required property var modelData
-                  required property int index
-                  width: speedRow.cellWidth
-                  implicitHeight: speedChip.implicitHeight
-                  height: speedChip.implicitHeight
+                readonly property real cellWidth: (width - spacing * (root.speeds.length - 1)) / root.speeds.length
 
-                  Button {
-                    id: speedChip
-                    width: parent.width
-                    text: modelData.label
-                    tooltipText: modelData.tooltip || ""
-                    fontSize: Style.font.bodySmall
-                    foreground: root.foreground
-                    fontFamily: root.fontFamily
-                    horizontalPadding: Style.spacing.controlPaddingX
-                    verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
-                    bordered: true
-                    selected: root.displayedSpeed === modelData.value
-                    hasCursor: root.cursorActive && root.focusSection === "speed" && root.speedIndex === index
-                    onClicked: root.setSpeed(modelData.value)
-                    onHovered: function(h) {
-                      if (h) {
-                        root.cursorActive = true
-                        root.focusSection = "speed"
-                        root.speedIndex = index
+                Repeater {
+                  model: root.speeds
+                  Item {
+                    required property var modelData
+                    required property int index
+                    width: speedRow.cellWidth
+                    implicitHeight: speedChip.implicitHeight
+                    height: speedChip.implicitHeight
+
+                    Button {
+                      id: speedChip
+                      width: parent.width
+                      text: modelData.label
+                      tooltipText: modelData.tooltip || ""
+                      fontSize: Style.font.bodySmall
+                      foreground: root.foreground
+                      fontFamily: root.fontFamily
+                      horizontalPadding: Style.spacing.controlPaddingX
+                      verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
+                      bordered: true
+                      selected: root.displayedSpeed === modelData.value
+                      hasCursor: root.cursorActive && root.focusSection === "speed" && root.speedIndex === index
+                      onClicked: root.selectSpeedFromUi(modelData.value)
+                      onHovered: function(h) {
+                        if (h) {
+                          root.cursorActive = true
+                          root.focusSection = "speed"
+                          root.speedIndex = index
+                          root.hoverPrecip = ""
+                          root.hoverSpeed = modelData.value
+                          root.hoverLook = ""
+                        } else if (root.hoverSpeed === modelData.value) {
+                          root.hoverSpeed = ""
+                        }
                       }
                     }
-                  }
 
-                  LookRain {
-                    anchors.fill: speedChip
-                    anchors.margins: 2
-                    look: root.displayedLook
-                    speed: modelData.value
-                    precip: root.activePrecip
-                    running: speedChip.hasCursor
-                    foreground: root.foreground
-                    accent: Commons.Color.accent
-                    z: 1
+                    LookRain {
+                      anchors.fill: speedChip
+                      anchors.margins: 2
+                      look: root.displayedLook
+                      speed: modelData.value
+                      precip: root.activePrecip
+                      running: root.opened && panel.visible && !root.helpOpen && speedChip.hasCursor
+                      foreground: root.foreground
+                      accent: Commons.Color.accent
+                      z: 1
+                    }
+                  }
+                }
+              }
+
+              Rectangle {
+                id: speedIndicator
+                enabled: false
+                z: 3
+                height: 2
+                radius: 1
+                readonly property int visualIndex: LayoutMirroring.enabled
+                  ? (root.speeds.length - 1 - root.selectedSpeedIndex())
+                  : root.selectedSpeedIndex()
+                width: Math.max(12, speedRow.cellWidth - Style.space(20))
+                x: visualIndex * (speedRow.cellWidth + speedRow.spacing) + Style.space(10)
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Style.space(4)
+                color: weatherStage.animatedAccent
+                opacity: 0.9
+
+                Behavior on x {
+                  enabled: root.opened && panel.visible
+                  NumberAnimation {
+                    duration: Style.duration(200)
+                    easing.type: Easing.Bezier
+                    easing.bezierCurve: Style.easeOut
                   }
                 }
               }
@@ -828,114 +1156,192 @@ Panel {
 
           Column {
             width: parent.width
-            spacing: Style.space(10)
+            spacing: 0
 
-            PanelSectionHeader {
-              text: "LOOK"
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-            }
-
-            Row {
-              id: lookRow
+            Column {
               width: parent.width
-              spacing: Style.space(5)
+              spacing: Style.space(10)
 
-              readonly property real cellWidth: (width - spacing * (root.looks.length - 1)) / root.looks.length
+              PanelSectionHeader {
+                text: "LOOK"
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+              }
 
-              Repeater {
-                model: root.looks
-                Item {
-                  required property var modelData
-                  required property int index
-                  width: lookRow.cellWidth
-                  implicitHeight: lookChip.implicitHeight
-                  height: lookChip.implicitHeight
+              Item {
+                id: lookRowWrap
+                width: parent.width
+                implicitHeight: lookRow.implicitHeight
+                height: implicitHeight
 
-                  Button {
-                    id: lookChip
-                    width: parent.width
-                    text: modelData.label
-                    tooltipText: modelData.tooltip || ""
-                    fontSize: Style.font.caption
-                    foreground: root.foreground
-                    fontFamily: root.fontFamily
-                    horizontalPadding: Style.space(4)
-                    verticalPadding: Style.spacing.controlPaddingY + Style.space(4)
-                    bordered: true
-                    selected: root.displayedLook === modelData.value
-                    hasCursor: root.cursorActive && root.focusSection === "look" && root.lookIndex === index
-                    onClicked: root.setLook(modelData.value)
-                    onHovered: function(h) {
-                      if (h) {
-                        root.cursorActive = true
-                        root.focusSection = "look"
-                        root.lookIndex = index
+                Row {
+                  id: lookRow
+                  width: parent.width
+                  spacing: Style.space(5)
+
+                  readonly property real cellWidth: (width - spacing * (root.looks.length - 1)) / root.looks.length
+
+                  Repeater {
+                    model: root.looks
+                    Item {
+                      required property var modelData
+                      required property int index
+                      width: lookRow.cellWidth
+                      implicitHeight: lookChip.implicitHeight
+                      height: lookChip.implicitHeight
+
+                      Button {
+                        id: lookChip
+                        width: parent.width
+                        text: modelData.label
+                        tooltipText: modelData.tooltip || ""
+                        fontSize: Style.font.caption
+                        foreground: root.foreground
+                        fontFamily: root.fontFamily
+                        horizontalPadding: Style.space(4)
+                        verticalPadding: Style.spacing.controlPaddingY + Style.space(4)
+                        bordered: true
+                        selected: root.displayedLook === modelData.value
+                        hasCursor: root.cursorActive && root.focusSection === "look" && root.lookIndex === index
+                        onClicked: {
+                          root.setLook(modelData.value)
+                          root.clearHoverPreview()
+                        }
+                        onHovered: function(h) {
+                          if (h) {
+                            root.cursorActive = true
+                            root.focusSection = "look"
+                            root.lookIndex = index
+                            root.hoverPrecip = ""
+                            root.hoverSpeed = ""
+                            root.hoverLook = modelData.value
+                          } else if (root.hoverLook === modelData.value) {
+                            root.hoverLook = ""
+                          }
+                        }
+                      }
+
+                      LookRain {
+                        anchors.fill: lookChip
+                        anchors.margins: 2
+                        look: modelData.value
+                        speed: root.displayedSpeed
+                        precip: root.activePrecip
+                        running: root.opened && panel.visible && !root.helpOpen && lookChip.hasCursor
+                        foreground: root.foreground
+                        accent: Commons.Color.accent
+                        z: 1
+                      }
+
+                      Row {
+                        id: lookStripe
+                        anchors.left: lookChip.left
+                        anchors.right: lookChip.right
+                        anchors.bottom: lookChip.bottom
+                        anchors.leftMargin: Style.space(8)
+                        anchors.rightMargin: Style.space(8)
+                        anchors.bottomMargin: Style.space(5)
+                        height: 2
+                        enabled: false
+                        spacing: 0
+                        z: 2
+                        opacity: root.displayedLook === modelData.value ? 0 : 0.45
+
+                        Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
+
+                        readonly property var colors: {
+                          var stripe = RainModel.lookSwatches(modelData.value)
+                          return stripe.length ? stripe : [root.foreground]
+                        }
+
+                        Repeater {
+                          model: lookStripe.colors.length
+                          Rectangle {
+                            required property int index
+                            width: Math.max(1, Math.floor(lookStripe.width / lookStripe.colors.length))
+                            height: lookStripe.height
+                            enabled: false
+                            color: lookStripe.colors[index]
+                          }
+                        }
                       }
                     }
                   }
+                }
 
-                  LookRain {
-                    anchors.fill: lookChip
-                    anchors.margins: 2
-                    look: modelData.value
-                    speed: root.displayedSpeed
-                    precip: root.activePrecip
-                    running: lookChip.hasCursor
-                    foreground: root.foreground
-                    accent: Commons.Color.accent
-                    z: 1
+                Item {
+                  id: lookIndicator
+                  enabled: false
+                  z: 3
+                  height: 3
+                  readonly property int visualIndex: LayoutMirroring.enabled
+                    ? (root.looks.length - 1 - root.selectedLookIndex())
+                    : root.selectedLookIndex()
+                  readonly property var colors: {
+                    var stripe = RainModel.lookSwatches(root.displayedLook)
+                    return stripe.length ? stripe : [root.foreground]
+                  }
+                  width: Math.max(12, lookRow.cellWidth - Style.space(16))
+                  x: visualIndex * (lookRow.cellWidth + lookRow.spacing) + Style.space(8)
+                  anchors.bottom: parent.bottom
+                  anchors.bottomMargin: Style.space(4)
+
+                  Behavior on x {
+                    enabled: root.opened && panel.visible
+                    NumberAnimation {
+                      duration: Style.duration(200)
+                      easing.type: Easing.Bezier
+                      easing.bezierCurve: Style.easeOut
+                    }
                   }
 
                   Row {
-                    id: lookStripe
-                    anchors.left: lookChip.left
-                    anchors.right: lookChip.right
-                    anchors.bottom: lookChip.bottom
-                    anchors.leftMargin: Style.space(8)
-                    anchors.rightMargin: Style.space(8)
-                    anchors.bottomMargin: Style.space(5)
-                    height: 2
-                    enabled: false
+                    anchors.fill: parent
                     spacing: 0
-                    z: 2
-                    opacity: root.displayedLook === modelData.value ? 1 : 0.55
-
-                    readonly property var colors: {
-                      var stripe = RainModel.lookSwatches(modelData.value)
-                      return stripe.length ? stripe : [root.foreground]
-                    }
-
                     Repeater {
-                      model: lookStripe.colors.length
+                      model: lookIndicator.colors.length
                       Rectangle {
                         required property int index
-                        width: Math.max(1, Math.floor(lookStripe.width / lookStripe.colors.length))
-                        height: lookStripe.height
-                        enabled: false
-                        color: lookStripe.colors[index]
+                        readonly property int count: lookIndicator.colors.length
+                        readonly property int x0: Math.round(index * lookIndicator.width / count)
+                        readonly property int x1: Math.round((index + 1) * lookIndicator.width / count)
+                        width: Math.max(1, x1 - x0)
+                        height: lookIndicator.height
+                        radius: count === 1 ? 1 : 0
+                        color: lookIndicator.colors[index]
+                        Behavior on color {
+                          enabled: root.opened && panel.visible
+                          ColorAnimation { duration: Style.duration(180) }
+                        }
                       }
                     }
                   }
                 }
               }
             }
-          }
 
-          Toggle {
-            visible: root.displayedLook === "matrix" && !root.activeSnow
-            width: parent.width
-            label: "Glyphs"
-            description: "Fall as Matrix characters instead of pixels."
-            checked: RainModel.usesGlyphs(root.displayedLook, root.script, root.activePrecip)
-            hasCursor: root.cursorActive && root.focusSection === "glyphs"
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            onClicked: root.setGlyphs(!RainModel.usesGlyphs(root.displayedLook, root.script, root.activePrecip))
-            onHovered: function(h) {
-              if (h) {
-                root.cursorActive = true
-                root.focusSection = "glyphs"
+            CollapsibleSection {
+              id: glyphsSection
+              width: parent.width
+              expanded: root.displayedLook === "matrix" && !root.activeSnow
+              topGap: Style.space(12)
+
+              Toggle {
+                width: parent.width
+                label: "Glyphs"
+                description: "Fall as Matrix characters instead of pixels."
+                checked: RainModel.usesGlyphs(root.displayedLook, root.script, root.activePrecip)
+                hasCursor: root.cursorActive && root.focusSection === "glyphs"
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                onClicked: root.setGlyphs(!RainModel.usesGlyphs(root.displayedLook, root.script, root.activePrecip))
+                onHovered: function(h) {
+                  if (h) {
+                    root.cursorActive = true
+                    root.focusSection = "glyphs"
+                    root.clearHoverPreview()
+                  }
+                }
               }
             }
           }
@@ -1014,6 +1420,53 @@ Panel {
           }
         }
       }
+      }
+    }
+  }
+
+  component CollapsibleSection: Item {
+    id: section
+
+    property bool expanded: true
+    property real topGap: 0
+    default property alias contentItem: inner.children
+
+    readonly property real fullHeight: inner.implicitHeight > 0 ? inner.implicitHeight + topGap : 0
+    readonly property real targetHeight: expanded ? fullHeight : 0
+
+    implicitHeight: targetHeight
+    height: implicitHeight
+    opacity: expanded ? 1 : 0
+    visible: height > 0.5 || opacity > 0.02
+    clip: height < fullHeight - 0.5
+    enabled: expanded
+
+    Behavior on implicitHeight {
+      NumberAnimation {
+        duration: Style.duration(180)
+        easing.type: Easing.Bezier
+        easing.bezierCurve: Style.easeOut
+      }
+    }
+    Behavior on opacity {
+      NumberAnimation {
+        duration: Style.duration(160)
+        easing.type: Easing.OutCubic
+      }
+    }
+
+    Item {
+      id: inner
+      anchors.left: parent.left
+      anchors.right: parent.right
+      y: section.expanded ? section.topGap : section.topGap - Style.space(6)
+      implicitHeight: childrenRect.height
+
+      Behavior on y {
+        NumberAnimation {
+          duration: Style.duration(180)
+          easing.type: Easing.OutCubic
+        }
       }
     }
   }

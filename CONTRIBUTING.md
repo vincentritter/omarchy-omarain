@@ -6,7 +6,7 @@ Omarain is an Omarchy bar plugin with a wallpaper rain service.
 
 ## Layout
 
-`Omarain.qml` is the bar widget and panel. `Service.qml` draws the rain field and fetches weather. Decisions that can be tested without Quickshell belong in `RainModel.js`. `OmarainIcon.qml` draws the bar and hero mark as QML rectangles, not a rasterized SVG. `LookRain.qml` is the chip-hover preview. `state-io.py` reads and writes state, fetches weather, and reads the accelerometer. Do not go back to `FileView.setText`, `curl`, or `StdioCollector` on an unbounded child.
+`Omarain.qml` is the bar widget and panel. `Service.qml` draws the rain field and fetches weather. Decisions that can be tested without Quickshell belong in `RainModel.js`. `OmarainIcon.qml` draws the bar and hero mark as QML rectangles, not a rasterized SVG. `WeatherStage.qml` is the interactive live weather window behind the panel hero. `LookRain.qml` is the chip-hover preview. `state-io.py` reads and writes state, fetches weather, and reads the accelerometer. Do not go back to `FileView.setText`, `curl`, or `StdioCollector` on an unbounded child.
 
 The live copy Omarchy loads is `~/.config/omarchy/plugins/vincentritter.omarain`. Copy changed files there and run `omarchy restart shell`. Plugin hot reload of QML is unreliable; a restart is the check that counts.
 
@@ -25,7 +25,7 @@ Follow weather runs on current precipitation at the weather widget's location, o
 
 Match the built-in Omarchy panels so the widget feels native: `PanelHero`, `PanelSectionHeader`, `PanelSeparator`, `ToggleSwitch`, `PanelSlider`, `CursorSurface`, `PanelActionButton`. Do not invent form chrome.
 
-The bar and hero mark is `OmarainIcon` (raindrops or pixel snow flurry). Do not bring back SVG tiles. Type, look, and speed chips overlay `LookRain` on cursor; Candy's underline is a neon stripe. The help mark on the hero opens the about page; do not mention that page in the README.
+The bar and hero mark is `OmarainIcon` (raindrops or pixel snow flurry; animated only in the panel hero, static in the bar). Do not bring back SVG tiles. `WeatherStage` frames `PanelHero` with a live preview of active or hovered settings, cursor wind, click bursts, and Shift-click slow motion. Type, look, and speed chips overlay `LookRain` on cursor; Candy's underline is a neon stripe. The help mark on the hero opens the about page; do not mention that page in the README.
 
 Keep comments out of QML and JS unless the code cannot express a constraint.
 

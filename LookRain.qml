@@ -21,7 +21,7 @@ Item {
   opacity: running ? 1 : 0
   visible: opacity > 0.02
 
-  Behavior on opacity { NumberAnimation { duration: 140 } }
+  Behavior on opacity { NumberAnimation { duration: Style.duration(140) } }
 
   readonly property var colors: {
     var list = RainModel.lookPreviewColors(look)
@@ -36,7 +36,7 @@ Item {
   property real t: 0
 
   FrameAnimation {
-    running: root.running || root.opacity > 0.02
+    running: !Style.reduceMotion && (root.running || root.opacity > 0.02)
     onTriggered: root.t += frameTime * root.fallScale
   }
 
